@@ -2026,6 +2026,101 @@ input[type='range'] {
   border-radius: 3px;
 }
 
+.modal-card--gateway {
+  width: min(100%, 510px);
+  padding: 0;
+  overflow-x: hidden;
+}
+
+.modal-card--gateway .modal-close {
+  color: var(--ivory-50);
+  top: 0.75rem;
+  right: 0.9rem;
+  z-index: 2;
+}
+
+.gateway-header {
+  background: linear-gradient(135deg, var(--emerald-900) 0%, var(--emerald-950) 100%);
+  padding: 1rem 2.2rem 0.95rem 1.4rem;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--border-gold);
+}
+
+.fee-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.55rem;
+}
+
+.fee-tier-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.65rem 0.5rem;
+  background: var(--ivory-100);
+  border: 1px solid var(--ivory-300);
+  border-radius: 3px;
+  cursor: pointer;
+  color: var(--ink-dark);
+  transition: all var(--transition);
+}
+
+.fee-tier-btn strong {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  color: var(--emerald-950);
+}
+
+.fee-tier-btn span {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.fee-tier-btn.active {
+  background: var(--emerald-900);
+  border-color: var(--emerald-900);
+  color: var(--ivory-50);
+}
+
+.fee-tier-btn.active strong {
+  color: var(--gold-300);
+}
+
+.fee-tier-btn.active span {
+  color: var(--ink-light-muted);
+}
+
+.pay-success-badge {
+  width: 56px;
+  height: 56px;
+  margin-inline: auto;
+  border-radius: 50%;
+  background: rgba(44, 122, 91, 0.14);
+  border: 2px solid var(--success);
+  color: var(--success);
+  font-size: 1.65rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.gmail-status-card {
+  margin-top: 0.85rem;
+  padding: 0.75rem 0.9rem;
+  background: rgba(13, 43, 38, 0.05);
+  border: 1px solid rgba(13, 43, 38, 0.14);
+  border-radius: 3px;
+  font-size: 0.8rem;
+  color: var(--ink-dark);
+  text-align: left;
+}
+
 .print-proposal-header {
   display: none;
 }

@@ -810,6 +810,22 @@
     bookedIds: ['v-blr-orchid', 'v-cat-dakshin'],
     advancePaidIds: ['v-blr-orchid'],
     paymentRefs: { 'v-blr-orchid': 'PLNV-UPI-88412' },
+    paymentDetails: {
+      'v-blr-orchid': {
+        amountInr: 25075,
+        tierLabel: '25% Advance Deposit',
+        ref: 'pay_PLNV_88412',
+        method: 'UPI',
+        payerEmail: '',
+        emailStatus: 'Receipt ready',
+      },
+    },
+    gmailConfig: {
+      defaultEmail: '',
+      serviceId: '',
+      templateId: '',
+      publicKey: '',
+    },
     tasks: buildStarterTasks('College Fest', 'Bengaluru'),
     schedule: buildStarterSchedule('College Fest'),
     customVendors: [],
@@ -820,6 +836,16 @@
         bookedIds: ['v-blr-orchid', 'v-cat-dakshin'],
         advancePaidIds: ['v-blr-orchid'],
         paymentRefs: { 'v-blr-orchid': 'PLNV-UPI-88412' },
+        paymentDetails: {
+          'v-blr-orchid': {
+            amountInr: 25075,
+            tierLabel: '25% Advance Deposit',
+            ref: 'pay_PLNV_88412',
+            method: 'UPI',
+            payerEmail: '',
+            emailStatus: 'Receipt ready',
+          },
+        },
         tasks: buildStarterTasks('College Fest', 'Bengaluru'),
         schedule: buildStarterSchedule('College Fest'),
       },
@@ -836,6 +862,7 @@
         bookedIds: ['v-goa-alila', 'v-cat-coastal'],
         advancePaidIds: [],
         paymentRefs: {},
+        paymentDetails: {},
         tasks: buildStarterTasks('Birthday Party', 'Goa'),
         schedule: buildStarterSchedule('Birthday Party'),
       },
@@ -865,6 +892,7 @@
       bookedIds: [...state.bookedIds],
       advancePaidIds: [...state.advancePaidIds],
       paymentRefs: { ...(state.paymentRefs || {}) },
+      paymentDetails: structuredClone(state.paymentDetails || {}),
       tasks: structuredClone(state.tasks),
       schedule: structuredClone(state.schedule),
     };
@@ -895,6 +923,8 @@
   let syncTimer = null;
   let pendingConflict = null;
   let pendingUpiVendorId = null;
+  let selectedFeeTier = '25pct';
+  let selectedPayMethod = 'UPI';
 
   function workspaceKey() {
     return state.user?.email ? state.user.email.toLowerCase() : 'default';
@@ -1448,17 +1478,19 @@
         const estCost = estimateVendorCost(v);
         const gst = Math.round(estCost * GST_RATE);
         const totalWithGst = estCost + gst;
-        const advanceAmt = Math.round(totalWithGst * ADVANCE_RATE);
+        const pDetail = state.paymentDetails && state.paymentDetails[v.id];
         const advancePaid = state.advancePaidIds.includes(v.id);
-        const receiptRef = (state.paymentRefs && state.paymentRefs[v.id]) || '';
-        return { ...v, estCost, gst, totalWithGst, advanceAmt, advancePaid, receiptRef };
+        const defaultAdvance = Math.round(totalWithGst * ADVANCE_RATE);
+        const paidAmt = advancePaid ? (pDetail?.amountInr || defaultAdvance) : 0;
+        const receiptRef = pDetail?.ref || (state.paymentRefs && state.paymentRefs[v.id]) || '';
+        const tierLabel = pDetail?.tierLabel || '25% Advance';
+        const payerEmail = pDetail?.payerEmail || '';
+        return { ...v, estCost, gst, totalWithGst, advanceAmt: defaultAdvance, paidAmt, advancePaid, receiptRef, tierLabel, payerEmail };
       });
 
     const totalBase = bookedVendors.reduce((sum, v) => sum + v.estCost, 0);
     const totalWithGst = bookedVendors.reduce((sum, v) => sum + v.totalWithGst, 0);
-    const totalAdvancePaid = bookedVendors
-      .filter((v) => v.advancePaid)
-      .reduce((sum, v) => sum + v.advanceAmt, 0);
+    const totalAdvancePaid = bookedVendors.reduce((sum, v) => sum + v.paidAmt, 0);
 
     const totalBudget = state.event.budget;
     const remaining = totalBudget - totalBase;
@@ -1530,8 +1562,17 @@
                 data-action="toggle-advance"
                 data-id="${v.id}"
               >
-                ${v.advancePaid ? `25% Advance Paid (${formatMoney(v.advanceAmt)})${v.receiptRef ? ' · ' + v.receiptRef : ''} ✓` : `Pay 25% UPI Token (${formatMoney(v.advanceAmt)})`}
+                ${
+                  v.advancePaid
+                    ? `Fee Paid (${formatMoney(v.paidAmt)})${v.receiptRef ? ' · ' + v.receiptRef : ''} ✓`
+                    : `Pay Initial Fee`
+                }
               </button>
+              ${
+                v.advancePaid
+                  ? `<button type="button" class="btn btn-sm btn-outline-dark" data-action="gmail-receipt" data-id="${v.id}">Gmail Receipt</button>`
+                  : ''
+              }
               <button type="button" class="btn btn-sm btn-outline-dark" data-action="details" data-id="${v.id}">
                 Brief
               </button>
@@ -1692,18 +1733,119 @@
     m.setAttribute('aria-hidden', 'true');
   }
 
-  function openUpiModal(id) {
+  function computeFeeDetails(totalWithGst, tier) {
+    if (tier === 'lock5k') {
+      return { amount: Math.min(totalWithGst, 5000), label: '₹5,000 Slot Lock Fee' };
+    }
+    if (tier === '10pct') {
+      return { amount: Math.round(totalWithGst * 0.1), label: '10% Initial Booking Fee' };
+    }
+    return { amount: Math.round(totalWithGst * ADVANCE_RATE), label: '25% Advance Deposit' };
+  }
+
+  function buildBookingConfirmationEmail(vendor, pInfo) {
+    const estCost = estimateVendorCost(vendor);
+    const totalWithGst = Math.round(estCost * (1 + GST_RATE));
+    const balance = Math.max(0, totalWithGst - pInfo.amountInr);
+    const subject = `PLANOVA Booking Confirmed: ${vendor.name} (${state.event.name})`;
+    const body = [
+      `Namaste ${state.user ? state.user.name : 'Organiser'},`,
+      ``,
+      `Your booking and initial fee on PLANOVA are confirmed!`,
+      ``,
+      `BOOKING SUMMARY`,
+      `• Vendor: ${vendor.name} (${CATEGORY_LABELS[vendor.category]})`,
+      `• Location: ${vendor.locality}`,
+      `• Event: ${state.event.name} (${state.event.type})`,
+      `• Event City & Date: ${state.event.location}, India · ${state.event.date}`,
+      `• Guest Count: ${state.event.guests}`,
+      ``,
+      `PAYMENT RECEIPT`,
+      `• Payment ID: ${pInfo.ref}`,
+      `• Fee Tier: ${pInfo.tierLabel}`,
+      `• Initial Fee Paid: ${formatMoney(pInfo.amountInr)} via ${pInfo.method}`,
+      `• Total Package (Incl. 18% GST): ${formatMoney(totalWithGst)}`,
+      `• Remaining Balance: ${formatMoney(balance)}`,
+      ``,
+      `Warm regards,`,
+      `PLANOVA — Plan Smarter. Celebrate Better.`,
+    ].join('\n');
+
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+      pInfo.payerEmail || ''
+    )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+    return { subject, body, gmailUrl };
+  }
+
+  function updateGatewayFeePreview() {
+    if (!pendingUpiVendorId) return;
+    const v = findVendor(pendingUpiVendorId);
+    if (!v) return;
+    const total = Math.round(estimateVendorCost(v) * (1 + GST_RATE));
+    const fee = computeFeeDetails(total, selectedFeeTier);
+    const balance = Math.max(0, total - fee.amount);
+
+    document.getElementById('tier10Amt').textContent = formatMoney(Math.round(total * 0.1));
+    document.getElementById('tier25Amt').textContent = formatMoney(Math.round(total * 0.25));
+    document.getElementById('payDueToday').textContent = formatMoney(fee.amount);
+    document.getElementById('payBalanceAfter').textContent = formatMoney(balance);
+    document.getElementById('upiAmountLine').textContent =
+      `Total Incl. 18% GST: ${formatMoney(total)} · ${fee.label}`;
+
+    document.querySelectorAll('#feeTierGrid .fee-tier-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.feeTier === selectedFeeTier);
+    });
+  }
+
+  function showPaymentSuccessView(vendor, pInfo, deliveryText) {
+    const estCost = estimateVendorCost(vendor);
+    const total = Math.round(estCost * (1 + GST_RATE));
+    const balance = Math.max(0, total - pInfo.amountInr);
+    const emailData = buildBookingConfirmationEmail(vendor, pInfo);
+
+    document.getElementById('payCheckoutView').style.display = 'none';
+    document.getElementById('paySuccessView').style.display = 'block';
+    document.getElementById('paySuccessSummary').textContent =
+      `${vendor.name} is locked for ${state.event.name}.`;
+
+    document.getElementById('payReceiptBox').innerHTML = `
+      <div class="gst-row"><span>Payment Reference</span><strong>${pInfo.ref}</strong></div>
+      <div class="gst-row"><span>Fee Tier</span><span>${pInfo.tierLabel} (${pInfo.method})</span></div>
+      <div class="gst-row"><span>Initial Fee Paid</span><strong>${formatMoney(pInfo.amountInr)}</strong></div>
+      <div class="gst-row total"><span>Balance Due Pre-Event</span><span>${formatMoney(balance)}</span></div>
+    `;
+
+    document.getElementById('gmailDeliveryStatus').innerHTML = `
+      <strong>Gmail Notification (${pInfo.payerEmail || 'Organiser'}):</strong> ${deliveryText}
+    `;
+    document.getElementById('openGmailComposeBtn').href = emailData.gmailUrl;
+  }
+
+  function openUpiModal(id, showReceiptOnly = false) {
     const v = findVendor(id);
     if (!v) return;
     pendingUpiVendorId = id;
-    const estCost = estimateVendorCost(v);
-    const total = Math.round(estCost * (1 + GST_RATE));
-    const advance = Math.round(total * ADVANCE_RATE);
 
-    document.getElementById('upiVendorName').textContent = v.name;
-    document.getElementById('upiAmountLine').textContent =
-      `Token Amount: ${formatMoney(advance)} (25% of ${formatMoney(total)} incl. 18% GST)`;
     const um = document.getElementById('upiModal');
+    if (showReceiptOnly && state.paymentDetails && state.paymentDetails[id]) {
+      const pInfo = state.paymentDetails[id];
+      showPaymentSuccessView(v, pInfo, pInfo.emailStatus || 'Ready to open or resend in Gmail.');
+      um.classList.add('open');
+      um.setAttribute('aria-hidden', 'false');
+      return;
+    }
+
+    document.getElementById('payCheckoutView').style.display = 'block';
+    document.getElementById('paySuccessView').style.display = 'none';
+    document.getElementById('upiVendorName').textContent = v.name;
+    const savedGmail =
+      (state.gmailConfig && state.gmailConfig.defaultEmail) ||
+      (state.user && state.user.email) ||
+      '';
+    document.getElementById('payGmailInput').value = savedGmail;
+
+    updateGatewayFeePreview();
     um.classList.add('open');
     um.setAttribute('aria-hidden', 'false');
   }
@@ -1716,6 +1858,7 @@
       state.bookedIds = state.bookedIds.filter((bid) => bid !== id);
       state.advancePaidIds = state.advancePaidIds.filter((aid) => aid !== id);
       if (state.paymentRefs) delete state.paymentRefs[id];
+      if (state.paymentDetails) delete state.paymentDetails[id];
       saveState();
       renderVendors();
       renderComparison();
@@ -1748,9 +1891,10 @@
     renderComparison();
     renderDashboard();
     if (document.getElementById('vendorModal').classList.contains('open')) {
-      openVendorModal(id);
+      closeModal('vendorModal');
     }
-    showToast(`Booked ${vendor.name} — added to Dashboard`);
+    showToast(`Booked ${vendor.name} — pay initial booking fee to lock date`);
+    openUpiModal(id);
   }
 
   function copyWhatsAppBrief(id) {
@@ -1940,13 +2084,11 @@
         openVendorModal(id);
       } else if (action === 'whatsapp') {
         copyWhatsAppBrief(id);
+      } else if (action === 'gmail-receipt') {
+        openUpiModal(id, true);
       } else if (action === 'toggle-advance') {
         if (state.advancePaidIds.includes(id)) {
-          state.advancePaidIds = state.advancePaidIds.filter((aid) => aid !== id);
-          if (state.paymentRefs) delete state.paymentRefs[id];
-          saveState();
-          renderDashboard();
-          showToast(`Marked 25% advance as pending for ${vendor.name}`);
+          openUpiModal(id, true);
         } else {
           openUpiModal(id);
         }
@@ -1975,6 +2117,7 @@
       const { newVendor, existingVendor } = pendingConflict;
       state.bookedIds = state.bookedIds.filter((id) => id !== existingVendor.id);
       state.advancePaidIds = state.advancePaidIds.filter((id) => id !== existingVendor.id);
+      if (state.paymentDetails) delete state.paymentDetails[existingVendor.id];
       state.bookedIds.push(newVendor.id);
       pendingConflict = null;
       closeModal('conflictModal');
@@ -1983,9 +2126,10 @@
       renderComparison();
       renderDashboard();
       if (document.getElementById('vendorModal').classList.contains('open')) {
-        openVendorModal(newVendor.id);
+        closeModal('vendorModal');
       }
       showToast(`Replaced ${existingVendor.name} with ${newVendor.name}`);
+      openUpiModal(newVendor.id);
     });
 
     document.getElementById('conflictKeepBothBtn').addEventListener('click', () => {
@@ -1999,9 +2143,10 @@
       renderComparison();
       renderDashboard();
       if (document.getElementById('vendorModal').classList.contains('open')) {
-        openVendorModal(newVendor.id);
+        closeModal('vendorModal');
       }
       showToast(`Added ${newVendor.name} alongside existing booking`);
+      openUpiModal(newVendor.id);
     });
 
     document.getElementById('conflictCancelBtn').addEventListener('click', () => {
@@ -2355,11 +2500,16 @@
       showToast(`Published "${name}" to PLANOVA directory!`);
     });
 
-    // Mock UPI / Token Checkout Modal
+    // PLANOVA Pay: Initial Booking Fee Gateway & Gmail Notify Modal
     const upiModal = document.getElementById('upiModal');
     document.getElementById('closeUpiModal').addEventListener('click', () => {
       pendingUpiVendorId = null;
       closeModal('upiModal');
+    });
+    document.getElementById('payDoneBtn').addEventListener('click', () => {
+      pendingUpiVendorId = null;
+      closeModal('upiModal');
+      document.getElementById('dashboard').scrollIntoView({ behavior: 'smooth' });
     });
     upiModal.addEventListener('click', (e) => {
       if (e.target.id === 'upiModal') {
@@ -2368,39 +2518,168 @@
       }
     });
 
+    document.getElementById('feeTierGrid').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-fee-tier]');
+      if (!btn) return;
+      selectedFeeTier = btn.dataset.feeTier;
+      updateGatewayFeePreview();
+    });
+
     document.getElementById('upiMethodTabs').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-pay-method]');
       if (!btn) return;
-      const method = btn.dataset.payMethod;
+      selectedPayMethod = btn.dataset.payMethod;
       document.querySelectorAll('#upiMethodTabs .filter-tab').forEach((t) => {
         t.classList.toggle('active', t === btn);
       });
-      document.getElementById('upiQrBox').style.display = method === 'UPI' ? 'flex' : 'none';
+      document.getElementById('upiQrBox').style.display = selectedPayMethod === 'UPI' ? 'flex' : 'none';
       document.getElementById('upiFieldLabel').textContent =
-        method === 'UPI'
+        selectedPayMethod === 'UPI'
           ? 'Enter UPI ID (Optional)'
-          : method === 'Card'
-          ? 'Demo Card Last 4 Digits'
-          : 'Select Demo Bank Name';
+          : selectedPayMethod === 'Card'
+          ? 'Card Number (Demo Simulation)'
+          : 'Indian Bank Name (Demo)';
       document.getElementById('upiIdInput').value =
-        method === 'UPI' ? 'organiser@okaxis' : method === 'Card' ? '4242 (Demo)' : 'HDFC / ICICI Demo';
+        selectedPayMethod === 'UPI'
+          ? 'organiser@okaxis'
+          : selectedPayMethod === 'Card'
+          ? '4242 4242 4242 4242'
+          : 'HDFC Bank / ICICI NetBanking';
     });
 
-    document.getElementById('upiForm').addEventListener('submit', (e) => {
+    document.getElementById('upiForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!pendingUpiVendorId) return;
       const vendor = findVendor(pendingUpiVendorId);
+      if (!vendor) return;
+
+      const payerEmail = document.getElementById('payGmailInput').value.trim();
+      const total = Math.round(estimateVendorCost(vendor) * (1 + GST_RATE));
+      const fee = computeFeeDetails(total, selectedFeeTier);
+      const ref = 'pay_PLNV_' + Math.floor(10000 + Math.random() * 89999);
+
       if (!state.advancePaidIds.includes(pendingUpiVendorId)) {
         state.advancePaidIds.push(pendingUpiVendorId);
       }
       if (!state.paymentRefs) state.paymentRefs = {};
-      const ref = 'PLNV-UPI-' + Math.floor(10000 + Math.random() * 89999);
+      if (!state.paymentDetails) state.paymentDetails = {};
+      if (!state.gmailConfig) state.gmailConfig = {};
+      if (payerEmail && !state.gmailConfig.defaultEmail) {
+        state.gmailConfig.defaultEmail = payerEmail;
+      }
+
       state.paymentRefs[pendingUpiVendorId] = ref;
-      pendingUpiVendorId = null;
-      closeModal('upiModal');
+      const pInfo = {
+        amountInr: fee.amount,
+        tierLabel: fee.label,
+        ref,
+        method: selectedPayMethod,
+        payerEmail,
+        emailStatus: 'Confirmation prepared',
+      };
+
+      const emailPayload = buildBookingConfirmationEmail(vendor, pInfo);
+      let deliveryText =
+        'Booking receipt prepared — click "Open Confirmation in Gmail" below to send immediately.';
+
+      // 1. Try local Python SQLite + Gmail SMTP backend when running server.py
+      if (serverAvailable) {
+        try {
+          const res = await fetch('/api/payments/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              payment_id: ref,
+              vendor_id: vendor.id,
+              vendor_name: vendor.name,
+              event_name: state.event.name,
+              fee_tier: fee.label,
+              amount_inr: fee.amount,
+              method: selectedPayMethod,
+              payer_email: payerEmail,
+              email_subject: emailPayload.subject,
+              email_body: emailPayload.body,
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.email?.sent) {
+              deliveryText = `Sent automatically to ${payerEmail} via Gmail SMTP ✓`;
+            } else {
+              deliveryText = `Saved in SQLite ✓ — click "Open Confirmation in Gmail" below to send (or set PLANOVA_GMAIL_USER for auto-SMTP).`;
+            }
+          }
+        } catch {
+          // Ignore network fallback
+        }
+      } else if (
+        state.gmailConfig?.serviceId &&
+        state.gmailConfig?.templateId &&
+        state.gmailConfig?.publicKey &&
+        payerEmail
+      ) {
+        // 2. Try EmailJS silent delivery on static GitHub Pages when configured
+        try {
+          const ejsRes = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              service_id: state.gmailConfig.serviceId,
+              template_id: state.gmailConfig.templateId,
+              user_id: state.gmailConfig.publicKey,
+              template_params: {
+                to_email: payerEmail,
+                subject: emailPayload.subject,
+                message: emailPayload.body,
+                vendor_name: vendor.name,
+                event_name: state.event.name,
+                amount_paid: formatMoney(fee.amount),
+                payment_id: ref,
+              },
+            }),
+          });
+          if (ejsRes.ok) {
+            deliveryText = `Sent automatically to ${payerEmail} via EmailJS ✓`;
+          }
+        } catch {
+          // Fallback to Gmail compose button
+        }
+      }
+
+      pInfo.emailStatus = deliveryText;
+      state.paymentDetails[pendingUpiVendorId] = pInfo;
       saveState();
       renderDashboard();
-      showToast(`Demo token payment recorded (${ref}) for ${vendor ? vendor.name : 'vendor'}`);
+      showPaymentSuccessView(vendor, pInfo, deliveryText);
+      showToast(`Initial fee (${formatMoney(fee.amount)}) paid · ${ref}`);
+    });
+
+    // Gmail & EmailJS Notification Settings Modal
+    const gmailModal = document.getElementById('gmailSettingsModal');
+    document.getElementById('openGmailSettingsBtn').addEventListener('click', () => {
+      const cfg = state.gmailConfig || {};
+      document.getElementById('defaultGmailInput').value = cfg.defaultEmail || state.user?.email || '';
+      document.getElementById('ejsServiceId').value = cfg.serviceId || '';
+      document.getElementById('ejsTemplateId').value = cfg.templateId || '';
+      document.getElementById('ejsPublicKey').value = cfg.publicKey || '';
+      gmailModal.classList.add('open');
+      gmailModal.setAttribute('aria-hidden', 'false');
+    });
+    document.getElementById('closeGmailSettingsModal').addEventListener('click', () => closeModal('gmailSettingsModal'));
+    gmailModal.addEventListener('click', (e) => {
+      if (e.target.id === 'gmailSettingsModal') closeModal('gmailSettingsModal');
+    });
+    document.getElementById('gmailSettingsForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      state.gmailConfig = {
+        defaultEmail: document.getElementById('defaultGmailInput').value.trim(),
+        serviceId: document.getElementById('ejsServiceId').value.trim(),
+        templateId: document.getElementById('ejsTemplateId').value.trim(),
+        publicKey: document.getElementById('ejsPublicKey').value.trim(),
+      };
+      saveState();
+      closeModal('gmailSettingsModal');
+      showToast('Saved Gmail notification settings');
     });
   }
 

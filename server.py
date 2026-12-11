@@ -11,7 +11,9 @@ import json
 import mimetypes
 import os
 import secrets
+import smtplib
 import sqlite3
+from email.message import EmailMessage
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -53,7 +55,82 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS payments (
+                payment_id TEXT PRIMARY KEY,
+                vendor_id TEXT NOT NULL,
+                vendor_name TEXT NOT NULL,
+                event_name TEXT NOT NULL,
+                fee_tier TEXT NOT NULL,
+                amount_inr INTEGER NOT NULL,
+                method TEXT NOT NULL,
+                payer_email TEXT,
+                status TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS email_notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                payment_id TEXT,
+                recipient_email TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                body_text TEXT NOT NULL,
+                delivery_mode TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
         conn.commit()
+
+
+def send_booking_email(
+    recipient_email: str,
+    subject: str,
+    body_text: str,
+    payment_id: str | None = None,
+) -> dict:
+    """Send booking confirmation via Gmail SMTP if configured, else log cleanly in SQLite."""
+    gmail_user = os.environ.get("PLANOVA_GMAIL_USER", "").strip()
+    gmail_pass = os.environ.get("PLANOVA_GMAIL_APP_PASSWORD", "").strip()
+    delivery_mode = "logged"
+    error_note = None
+
+    if gmail_user and gmail_pass:
+        try:
+            msg = EmailMessage()
+            msg["Subject"] = subject
+            msg["From"] = f"PLANOVA Bookings <{gmail_user}>"
+            msg["To"] = recipient_email
+            msg.set_content(body_text)
+            with smtplib.SMTP("smtp.gmail.com", 587, timeout=12) as server:
+                server.starttls()
+                server.login(gmail_user, gmail_pass)
+                server.send_message(msg)
+            delivery_mode = "gmail_smtp"
+        except Exception as exc:
+            delivery_mode = "smtp_error"
+            error_note = str(exc)
+
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """
+            INSERT INTO email_notifications (payment_id, recipient_email, subject, body_text, delivery_mode)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (payment_id, recipient_email, subject, body_text, delivery_mode),
+        )
+        conn.commit()
+
+    return {
+        "sent": delivery_mode == "gmail_smtp",
+        "mode": delivery_mode,
+        "recipient": recipient_email,
+        "error": error_note,
+    }
 
 
 def hash_password(password: str, salt: str | None = None) -> str:
@@ -118,6 +195,29 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
             self.send_json(200, {"vendors": [json.loads(r[0]) for r in rows]})
             return
 
+        if parsed.path == "/api/payments":
+            with sqlite3.connect(DB_PATH) as conn:
+                rows = conn.execute(
+                    "SELECT payment_id, vendor_id, vendor_name, event_name, fee_tier, amount_inr, method, payer_email, status, created_at FROM payments ORDER BY created_at DESC LIMIT 30"
+                ).fetchall()
+            payments = [
+                {
+                    "payment_id": r[0],
+                    "vendor_id": r[1],
+                    "vendor_name": r[2],
+                    "event_name": r[3],
+                    "fee_tier": r[4],
+                    "amount_inr": r[5],
+                    "method": r[6],
+                    "payer_email": r[7],
+                    "status": r[8],
+                    "created_at": r[9],
+                }
+                for r in rows
+            ]
+            self.send_json(200, {"payments": payments})
+            return
+
         super().do_GET()
 
     def do_POST(self) -> None:
@@ -179,6 +279,60 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
                 )
                 conn.commit()
             self.send_json(201, {"saved": True, "vendor": vendor})
+            return
+
+        if parsed.path == "/api/payments/confirm":
+            payment_id = (body.get("payment_id") or f"pay_PLNV_{secrets.token_hex(4).upper()}").strip()
+            vendor_id = (body.get("vendor_id") or "").strip()
+            vendor_name = (body.get("vendor_name") or "").strip()
+            event_name = (body.get("event_name") or "PLANOVA Event").strip()
+            fee_tier = (body.get("fee_tier") or "25% Advance").strip()
+            amount_inr = int(body.get("amount_inr") or 0)
+            method = (body.get("method") or "UPI").strip()
+            payer_email = (body.get("payer_email") or "").strip()
+            email_subject = (body.get("email_subject") or f"Booking Confirmed: {vendor_name}").strip()
+            email_body = (body.get("email_body") or f"Booking confirmed for {vendor_name} ({payment_id}).").strip()
+
+            if not vendor_id or not vendor_name or amount_inr <= 0:
+                self.send_json(400, {"error": "Valid vendor and positive amount required."})
+                return
+
+            with sqlite3.connect(DB_PATH) as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO payments
+                    (payment_id, vendor_id, vendor_name, event_name, fee_tier, amount_inr, method, payer_email, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PAID')
+                    """,
+                    (payment_id, vendor_id, vendor_name, event_name, fee_tier, amount_inr, method, payer_email),
+                )
+                conn.commit()
+
+            email_result = None
+            if payer_email:
+                email_result = send_booking_email(payer_email, email_subject, email_body, payment_id)
+
+            self.send_json(
+                201,
+                {
+                    "paid": True,
+                    "payment_id": payment_id,
+                    "amount_inr": amount_inr,
+                    "email": email_result,
+                },
+            )
+            return
+
+        if parsed.path == "/api/notify/booking":
+            recipient = (body.get("recipient_email") or "").strip()
+            subject = (body.get("subject") or "PLANOVA Booking Confirmation").strip()
+            body_text = (body.get("body") or "").strip()
+            payment_id = (body.get("payment_id") or "").strip() or None
+            if not recipient or not body_text:
+                self.send_json(400, {"error": "recipient_email and body are required."})
+                return
+            email_result = send_booking_email(recipient, subject, body_text, payment_id)
+            self.send_json(200, email_result)
             return
 
         self.send_json(404, {"error": "Unknown endpoint"})

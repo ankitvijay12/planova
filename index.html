@@ -610,6 +610,9 @@
           </p>
           <div class="dash-utility-bar">
             <span class="sync-pill" id="syncStatusBadge">SQLite Persistence Ready</span>
+            <button type="button" class="btn btn-sm btn-outline-dark" id="openGmailSettingsBtn">
+              Gmail Notify Settings
+            </button>
             <button type="button" class="btn btn-sm btn-emerald" id="exportPlanBtn">
               Export / Print Event Plan
             </button>
@@ -1011,61 +1014,179 @@
       </div>
     </div>
 
-    <!-- ==================== Mock UPI / Razorpay Token Checkout Modal ==================== -->
+    <!-- ==================== PLANOVA Pay: Initial Booking Fee Gateway & Gmail Notify Modal ==================== -->
     <div class="modal-backdrop" id="upiModal" aria-hidden="true">
-      <div class="modal-card">
+      <div class="modal-card modal-card--gateway">
         <button type="button" class="modal-close" id="closeUpiModal" aria-label="Close">
           &times;
         </button>
-        <div class="demo-checkout-banner">
-          Demo Payment Simulation &middot; No Real Transaction
+
+        <!-- Step 1: Checkout Form -->
+        <div id="payCheckoutView">
+          <div class="gateway-header">
+            <div>
+              <p class="eyebrow">PLANOVA Pay &middot; Escrow Gateway</p>
+              <h3 class="display-title" style="font-size: 1.7rem; color: var(--ivory-50); margin-top: 0.15rem" id="upiVendorName">
+                Initial Booking Fee
+              </h3>
+              <p style="font-size: 0.78rem; color: var(--gold-300); margin-top: 0.15rem" id="upiAmountLine"></p>
+            </div>
+            <span class="demo-checkout-banner" style="background: rgba(216,181,115,0.16); color: var(--gold-300); border-color: var(--border-gold);">
+              Demo Gateway
+            </span>
+          </div>
+
+          <div style="padding: 1.4rem 1.65rem 1.65rem">
+            <div class="form-field">
+              <label>Select Initial Booking Fee</label>
+              <div class="fee-tier-grid" id="feeTierGrid">
+                <button type="button" class="fee-tier-btn" data-fee-tier="lock5k">
+                  <strong>₹5,000</strong>
+                  <span>Slot Lock</span>
+                </button>
+                <button type="button" class="fee-tier-btn" data-fee-tier="10pct">
+                  <strong id="tier10Amt">10%</strong>
+                  <span>Initial Fee</span>
+                </button>
+                <button type="button" class="fee-tier-btn active" data-fee-tier="25pct">
+                  <strong id="tier25Amt">25%</strong>
+                  <span>Advance Deposit</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="form-field" style="margin-top: 0.95rem">
+              <label for="payGmailInput">Send Booking Confirmation to Gmail</label>
+              <input
+                id="payGmailInput"
+                class="form-control"
+                type="email"
+                placeholder="yourname@gmail.com"
+                required
+              />
+            </div>
+
+            <div class="auth-tabs" id="upiMethodTabs" style="grid-template-columns: repeat(3, 1fr); margin: 1rem 0 0.85rem">
+              <button type="button" class="filter-tab active" data-pay-method="UPI">UPI / QR</button>
+              <button type="button" class="filter-tab" data-pay-method="Card">Card</button>
+              <button type="button" class="filter-tab" data-pay-method="NetBanking">NetBank</button>
+            </div>
+
+            <div class="upi-qr-box" id="upiQrBox">
+              <svg width="84" height="84" viewBox="0 0 92 92" fill="none" aria-hidden="true">
+                <rect width="92" height="92" rx="4" fill="#FDFCF9" stroke="#0D2B26" stroke-width="2" />
+                <rect x="10" y="10" width="24" height="24" stroke="#0D2B26" stroke-width="4" />
+                <rect x="18" y="18" width="8" height="8" fill="#0D2B26" />
+                <rect x="58" y="10" width="24" height="24" stroke="#0D2B26" stroke-width="4" />
+                <rect x="66" y="18" width="8" height="8" fill="#0D2B26" />
+                <rect x="10" y="58" width="24" height="24" stroke="#0D2B26" stroke-width="4" />
+                <rect x="18" y="66" width="8" height="8" fill="#0D2B26" />
+                <rect x="42" y="14" width="8" height="8" fill="#1B4F46" />
+                <rect x="42" y="30" width="8" height="14" fill="#0D2B26" />
+                <rect x="14" y="42" width="16" height="8" fill="#0D2B26" />
+                <rect x="40" y="52" width="12" height="12" fill="#9F7939" />
+                <rect x="60" y="46" width="20" height="8" fill="#0D2B26" />
+                <rect x="58" y="64" width="10" height="16" fill="#0D2B26" />
+                <rect x="74" y="68" width="8" height="12" fill="#1B4F46" />
+              </svg>
+              <div>
+                <div style="font-weight: 600; font-size: 0.84rem; color: var(--emerald-950)">
+                  Scan with GPay, PhonePe, Paytm or BHIM
+                </div>
+                <div style="font-size: 0.75rem; color: var(--ink-muted); margin-top: 0.18rem">
+                  Escrow VPA: <code>planova.pay@okaxis</code>
+                </div>
+              </div>
+            </div>
+
+            <form id="upiForm" style="margin-top: 0.85rem">
+              <div class="form-field">
+                <label for="upiIdInput" id="upiFieldLabel">Enter UPI ID (Optional)</label>
+                <input id="upiIdInput" class="form-control" type="text" value="organiser@okaxis" />
+              </div>
+
+              <div class="gst-box" style="margin: 0.85rem 0 0">
+                <div class="gst-row total" style="border-top: none; margin-top: 0; padding-top: 0">
+                  <span>Initial Booking Fee Due Today</span>
+                  <span id="payDueToday">₹0</span>
+                </div>
+                <div class="gst-row" style="font-size: 0.76rem">
+                  <span>Remaining Balance (Due Pre-Event)</span>
+                  <span id="payBalanceAfter">₹0</span>
+                </div>
+              </div>
+
+              <button type="submit" class="btn btn-emerald" style="width: 100%; margin-top: 0.95rem">
+                Pay Initial Fee &amp; Notify Gmail &rarr;
+              </button>
+            </form>
+          </div>
         </div>
-        <p class="eyebrow eyebrow--dark" style="margin-top: 0.75rem">25% Booking Token</p>
-        <h3 class="display-title" style="font-size: 1.75rem; color: var(--emerald-950); margin-top: 0.2rem" id="upiVendorName">
-          Confirm Advance Token
+
+        <!-- Step 2: Payment Receipt & Gmail Notification Result -->
+        <div id="paySuccessView" style="display: none; padding: 2rem 1.75rem; text-align: center">
+          <div class="pay-success-badge">✓</div>
+          <p class="eyebrow eyebrow--dark" style="margin-top: 0.75rem">Booking Fee Confirmed</p>
+          <h3 class="display-title" style="font-size: 1.9rem; color: var(--emerald-950); margin-top: 0.25rem">
+            Booking Locked &amp; Receipt Ready
+          </h3>
+          <p id="paySuccessSummary" style="font-size: 0.86rem; color: var(--ink-muted); margin-top: 0.45rem"></p>
+
+          <div class="gst-box" id="payReceiptBox" style="text-align: left; margin-top: 1rem"></div>
+
+          <div class="gmail-status-card" id="gmailDeliveryStatus"></div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 0.65rem; justify-content: center; margin-top: 1.15rem">
+            <a
+              id="openGmailComposeBtn"
+              href="#"
+              target="_blank"
+              rel="noopener"
+              class="btn btn-sm btn-gold"
+            >
+              Open Confirmation in Gmail &rarr;
+            </a>
+            <button type="button" class="btn btn-sm btn-emerald" id="payDoneBtn">
+              Done &amp; View Dashboard
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== Gmail & EmailJS Notification Settings Modal ==================== -->
+    <div class="modal-backdrop" id="gmailSettingsModal" aria-hidden="true">
+      <div class="modal-card">
+        <button type="button" class="modal-close" id="closeGmailSettingsModal" aria-label="Close">
+          &times;
+        </button>
+        <p class="eyebrow eyebrow--dark">Automated Email Delivery</p>
+        <h3 class="display-title" style="font-size: 1.8rem; color: var(--emerald-950); margin-top: 0.2rem">
+          Gmail Notification Setup
         </h3>
-        <p style="font-size: 0.84rem; color: var(--ink-muted); margin-top: 0.2rem" id="upiAmountLine"></p>
+        <p style="font-size: 0.83rem; color: var(--ink-muted); margin: 0.5rem 0 1rem">
+          On <strong>GitHub Pages</strong>, connect free <strong>EmailJS</strong> keys below for automatic silent Gmail delivery—or use the 1-click <em>Open in Gmail</em> button after payment. When running <code>server.py</code> locally, set <code>PLANOVA_GMAIL_USER</code> &amp; <code>PLANOVA_GMAIL_APP_PASSWORD</code>.
+        </p>
 
-        <div class="auth-tabs" id="upiMethodTabs" style="grid-template-columns: repeat(3, 1fr)">
-          <button type="button" class="filter-tab active" data-pay-method="UPI">UPI / QR</button>
-          <button type="button" class="filter-tab" data-pay-method="Card">Card</button>
-          <button type="button" class="filter-tab" data-pay-method="NetBanking">NetBank</button>
-        </div>
-
-        <div class="upi-qr-box" id="upiQrBox">
-          <svg width="92" height="92" viewBox="0 0 92 92" fill="none" aria-hidden="true">
-            <rect width="92" height="92" rx="4" fill="#FDFCF9" stroke="#0D2B26" stroke-width="2" />
-            <rect x="10" y="10" width="24" height="24" stroke="#0D2B26" stroke-width="4" />
-            <rect x="18" y="18" width="8" height="8" fill="#0D2B26" />
-            <rect x="58" y="10" width="24" height="24" stroke="#0D2B26" stroke-width="4" />
-            <rect x="66" y="18" width="8" height="8" fill="#0D2B26" />
-            <rect x="10" y="58" width="24" height="24" stroke="#0D2B26" stroke-width="4" />
-            <rect x="18" y="66" width="8" height="8" fill="#0D2B26" />
-            <rect x="42" y="14" width="8" height="8" fill="#1B4F46" />
-            <rect x="42" y="30" width="8" height="14" fill="#0D2B26" />
-            <rect x="14" y="42" width="16" height="8" fill="#0D2B26" />
-            <rect x="40" y="52" width="12" height="12" fill="#9F7939" />
-            <rect x="60" y="46" width="20" height="8" fill="#0D2B26" />
-            <rect x="58" y="64" width="10" height="16" fill="#0D2B26" />
-            <rect x="74" y="68" width="8" height="12" fill="#1B4F46" />
-          </svg>
-          <div>
-            <div style="font-weight: 600; font-size: 0.85rem; color: var(--emerald-950)">
-              Scan with GPay, PhonePe, or BHIM
-            </div>
-            <div style="font-size: 0.76rem; color: var(--ink-muted); margin-top: 0.2rem">
-              VPA: <code>planova.escrow@okaxis</code>
-            </div>
-          </div>
-        </div>
-
-        <form id="upiForm" style="margin-top: 1rem">
+        <form id="gmailSettingsForm" class="form-grid" style="grid-template-columns: 1fr; gap: 0.85rem">
           <div class="form-field">
-            <label for="upiIdInput" id="upiFieldLabel">Enter UPI ID (Optional)</label>
-            <input id="upiIdInput" class="form-control" type="text" value="organiser@okaxis" />
+            <label for="defaultGmailInput">Default Organiser Gmail</label>
+            <input id="defaultGmailInput" class="form-control" type="email" placeholder="ankitvijay978@gmail.com" />
           </div>
-          <button type="submit" class="btn btn-emerald" style="width: 100%; margin-top: 1rem">
-            Simulate Token Payment &rarr;
+          <div class="form-field">
+            <label for="ejsServiceId">EmailJS Service ID (Optional)</label>
+            <input id="ejsServiceId" class="form-control" type="text" placeholder="service_xxxxxxx" />
+          </div>
+          <div class="form-field">
+            <label for="ejsTemplateId">EmailJS Template ID (Optional)</label>
+            <input id="ejsTemplateId" class="form-control" type="text" placeholder="template_xxxxxxx" />
+          </div>
+          <div class="form-field">
+            <label for="ejsPublicKey">EmailJS Public Key (Optional)</label>
+            <input id="ejsPublicKey" class="form-control" type="text" placeholder="public_key_xxxxxxx" />
+          </div>
+          <button type="submit" class="btn btn-emerald" style="width: 100%; margin-top: 0.3rem">
+            Save Gmail Settings
           </button>
         </form>
       </div>
