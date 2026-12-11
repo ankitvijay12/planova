@@ -14,6 +14,7 @@ import os
 import secrets
 import smtplib
 import sqlite3
+import time
 from email.message import EmailMessage
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -49,8 +50,33 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 email TEXT UNIQUE NOT NULL,
+                phone TEXT DEFAULT '',
                 password_hash TEXT NOT NULL,
+                is_verified INTEGER DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        # Safe schema migration for existing planova.db files
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "phone" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''")
+        if "is_verified" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS otp_codes (
+                contact TEXT PRIMARY KEY,
+                channel TEXT NOT NULL,
+                code TEXT NOT NULL,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                phone TEXT DEFAULT '',
+                password_hash TEXT NOT NULL,
+                expires_at INTEGER NOT NULL
             )
             """
         )
@@ -297,9 +323,127 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
             self.send_json(400, {"error": "Invalid JSON body"})
             return
 
+        if parsed.path == "/api/auth/send-otp":
+            channel = (body.get("channel") or "gmail").strip().lower()
+            name = (body.get("name") or "").strip()
+            email = (body.get("email") or "").strip().lower()
+            phone = (body.get("phone") or "").strip()
+            password = body.get("password") or secrets.token_hex(8)
+
+            if not name:
+                self.send_json(400, {"error": "Full Name is required."})
+                return
+            if not email or not email.endswith("@gmail.com"):
+                self.send_json(400, {"error": "A valid @gmail.com address is required for booking notifications."})
+                return
+            if channel == "phone":
+                digits = "".join(ch for ch in phone if ch.isdigit())
+                if len(digits) < 10:
+                    self.send_json(400, {"error": "Please enter a valid 10-digit mobile number for Phone OTP."})
+                    return
+                contact = phone
+            else:
+                channel = "gmail"
+                contact = email
+
+            code = str(secrets.randbelow(900000) + 100000)
+            expires_at = int(time.time()) + 300
+            pw_hash = hash_password(password)
+
+            with sqlite3.connect(DB_PATH) as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO otp_codes (contact, channel, code, name, email, phone, password_hash, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (contact, channel, code, name, email, phone, pw_hash, expires_at),
+                )
+                conn.commit()
+
+            smtp_sent = False
+            if channel == "gmail":
+                res = send_booking_email(
+                    email,
+                    f"PLANOVA Verification OTP: {code}",
+                    f"Namaste {name},\n\nYour 6-digit PLANOVA verification code is: {code}\nThis code expires in 5 minutes.\n\nPLANOVA — Plan Smarter. Celebrate Better.",
+                    html_body=f"<div style='font-family:Arial,sans-serif;padding:24px;background:#f7f3ec;'><div style='max-width:460px;margin:0 auto;background:#fdfcf9;border:1px solid #d8b573;padding:24px;'><h2 style='color:#0d2b26;margin:0 0 8px;'>PLANOVA Verification Code</h2><p>Namaste <strong>{html.escape(name)}</strong>,</p><p style='font-size:28px;font-weight:bold;letter-spacing:6px;color:#0d2b26;margin:16px 0;'>{code}</p><p style='color:#52615d;font-size:13px;'>Valid for 5 minutes.</p></div></div>",
+                )
+                smtp_sent = res.get("sent", False)
+
+            print(f"[PLANOVA OTP] channel={channel} contact={contact} email={email} code={code} expires_in=300s smtp_sent={smtp_sent}", flush=True)
+
+            self.send_json(
+                200,
+                {
+                    "sent": True,
+                    "channel": channel,
+                    "contact": contact,
+                    "expires_in": 300,
+                    "smtp_sent": smtp_sent,
+                    "dev_otp": None if smtp_sent else code,
+                },
+            )
+            return
+
+        if parsed.path == "/api/auth/verify-otp":
+            contact = (body.get("contact") or body.get("email") or "").strip()
+            if "@" in contact:
+                contact = contact.lower()
+            otp_input = (body.get("otp") or "").strip()
+            if not contact or not otp_input:
+                self.send_json(400, {"error": "Contact and 6-digit OTP are required."})
+                return
+
+            with sqlite3.connect(DB_PATH) as conn:
+                row = conn.execute(
+                    "SELECT channel, code, name, email, phone, password_hash, expires_at FROM otp_codes WHERE contact = ?",
+                    (contact,),
+                ).fetchone()
+                if not row:
+                    self.send_json(404, {"error": "No active OTP found. Please request a new code."})
+                    return
+                if int(time.time()) > row[6]:
+                    conn.execute("DELETE FROM otp_codes WHERE contact = ?", (contact,))
+                    conn.commit()
+                    self.send_json(400, {"error": "OTP expired (5-minute limit). Please request a new code."})
+                    return
+                if otp_input != row[1]:
+                    self.send_json(401, {"error": "Incorrect 6-digit OTP. Please try again."})
+                    return
+
+                _, _, name, email, phone, pw_hash, _ = row
+                conn.execute(
+                    """
+                    INSERT INTO users (name, email, phone, password_hash, is_verified)
+                    VALUES (?, ?, ?, ?, 1)
+                    ON CONFLICT(email) DO UPDATE SET
+                        name = excluded.name,
+                        phone = CASE WHEN excluded.phone != '' THEN excluded.phone ELSE users.phone END,
+                        is_verified = 1
+                    """,
+                    (name, email, phone, pw_hash),
+                )
+                conn.execute("DELETE FROM otp_codes WHERE contact = ?", (contact,))
+                conn.commit()
+
+            self.send_json(
+                200,
+                {
+                    "verified": True,
+                    "user": {
+                        "name": name,
+                        "email": email,
+                        "phone": phone,
+                        "is_verified": True,
+                    },
+                },
+            )
+            return
+
         if parsed.path == "/api/auth/register":
             name = (body.get("name") or "").strip()
             email = (body.get("email") or "").strip().lower()
+            phone = (body.get("phone") or "").strip()
             password = body.get("password") or ""
             if not name or not email or not password:
                 self.send_json(400, {"error": "Full Name, Gmail address, and password are required."})
@@ -314,14 +458,14 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
             try:
                 with sqlite3.connect(DB_PATH) as conn:
                     conn.execute(
-                        "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-                        (name, email, pw_hash),
+                        "INSERT INTO users (name, email, phone, password_hash, is_verified) VALUES (?, ?, ?, ?, 1)",
+                        (name, email, phone, pw_hash),
                     )
                     conn.commit()
             except sqlite3.IntegrityError:
                 self.send_json(409, {"error": "An account with this Gmail already exists."})
                 return
-            self.send_json(201, {"user": {"name": name, "email": email}})
+            self.send_json(201, {"user": {"name": name, "email": email, "phone": phone, "is_verified": True}})
             return
 
         if parsed.path == "/api/auth/login":
@@ -335,14 +479,13 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
                 return
             with sqlite3.connect(DB_PATH) as conn:
                 row = conn.execute(
-                    "SELECT name, email, password_hash FROM users WHERE email = ?",
+                    "SELECT name, email, phone, password_hash, is_verified FROM users WHERE email = ?",
                     (email,),
                 ).fetchone()
-            if not row or not verify_password(password, row[2]):
-                # Allow seamless demo fallback if user hasn't registered yet? No, return 401 cleanly
+            if not row or not verify_password(password, row[3]):
                 self.send_json(401, {"error": "Invalid email or password."})
                 return
-            self.send_json(200, {"user": {"name": row[0], "email": row[1]}})
+            self.send_json(200, {"user": {"name": row[0], "email": row[1], "phone": row[2] or "", "is_verified": bool(row[4])}})
             return
 
         if parsed.path == "/api/vendors":

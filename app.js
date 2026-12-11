@@ -924,28 +924,47 @@
   let pendingConflict = null;
   let pendingUpiVendorId = null;
   let pendingAfterAuth = null;
+  let pendingOtpContext = null;
   let selectedFeeTier = '25pct';
   let selectedPayMethod = 'UPI';
-  let currentAuthMode = 'register';
+  let currentAuthMode = 'gmail-otp';
 
-  function openAuthModal(mode = 'register', afterAuth = null) {
+  function openAuthModal(mode = 'gmail-otp', afterAuth = null) {
     if (afterAuth) pendingAfterAuth = afterAuth;
     currentAuthMode = mode;
     const authModal = document.getElementById('authModal');
+    const authForm = document.getElementById('authForm');
+    const otpVerifyForm = document.getElementById('otpVerifyForm');
+    const tabGmailOtp = document.getElementById('tabGmailOtp');
+    const tabPhoneOtp = document.getElementById('tabPhoneOtp');
     const tabLogin = document.getElementById('tabLogin');
-    const tabRegister = document.getElementById('tabRegister');
     const authNameField = document.getElementById('authNameField');
+    const authPhoneField = document.getElementById('authPhoneField');
+    const authPasswordField = document.getElementById('authPasswordField');
     const authNameInput = document.getElementById('authName');
+    const authPhoneInput = document.getElementById('authPhone');
+    const authPasswordInput = document.getElementById('authPassword');
+    const step1Btn = document.getElementById('authStep1Btn');
     const authError = document.getElementById('authError');
 
-    if (tabLogin && tabRegister && authNameField) {
-      const isReg = mode === 'register';
-      tabRegister.classList.toggle('active', isReg);
-      tabLogin.classList.toggle('active', !isReg);
-      authNameField.style.display = isReg ? 'flex' : 'none';
-      if (authNameInput) authNameInput.required = isReg;
-    }
+    if (authForm) authForm.style.display = 'grid';
+    if (otpVerifyForm) otpVerifyForm.style.display = 'none';
+
+    const isLogin = mode === 'login';
+    const isPhone = mode === 'phone-otp';
+    tabGmailOtp?.classList.toggle('active', mode === 'gmail-otp');
+    tabPhoneOtp?.classList.toggle('active', isPhone);
+    tabLogin?.classList.toggle('active', isLogin);
+
+    if (authNameField) authNameField.style.display = isLogin ? 'none' : 'flex';
+    if (authNameInput) authNameInput.required = !isLogin;
+    if (authPhoneField) authPhoneField.style.display = isPhone ? 'flex' : 'none';
+    if (authPhoneInput) authPhoneInput.required = isPhone;
+    if (authPasswordField) authPasswordField.style.display = isLogin ? 'flex' : 'none';
+    if (authPasswordInput) authPasswordInput.required = isLogin;
+    if (step1Btn) step1Btn.innerHTML = isLogin ? 'Sign In &rarr;' : 'Send 6-Digit OTP &rarr;';
     if (authError) authError.style.display = 'none';
+
     if (authModal) {
       authModal.classList.add('open');
       authModal.setAttribute('aria-hidden', 'false');
@@ -953,11 +972,11 @@
   }
 
   function requireAuth(deferredAction) {
-    if (state.user && state.user.email) {
+    if (state.user && state.user.email && state.user.is_verified !== false) {
       return true;
     }
-    showToast('Please sign up or log in with your @gmail.com account first.');
-    openAuthModal('register', deferredAction || null);
+    showToast('Complete one-time Gmail or Phone OTP verification first.');
+    openAuthModal('gmail-otp', deferredAction || null);
     return false;
   }
 
@@ -2421,16 +2440,20 @@
       renderDashboard();
     });
 
-    // Auth modal & Mandatory Gate (integrated with SQLite /api/auth/* when server is running)
+    // One-Time Upfront OTP Verification & Auth Gate
     const authModal = document.getElementById('authModal');
     const authBtn = document.getElementById('authBtn');
     const closeAuth = document.getElementById('closeAuthModal');
+    const tabGmailOtp = document.getElementById('tabGmailOtp');
+    const tabPhoneOtp = document.getElementById('tabPhoneOtp');
     const tabLogin = document.getElementById('tabLogin');
-    const tabRegister = document.getElementById('tabRegister');
+    const authForm = document.getElementById('authForm');
+    const otpVerifyForm = document.getElementById('otpVerifyForm');
     const authError = document.getElementById('authError');
+    const otpError = document.getElementById('otpError');
 
     document.getElementById('gateCreateAccountBtn')?.addEventListener('click', () => {
-      openAuthModal('register');
+      openAuthModal('gmail-otp');
     });
     document.getElementById('gateLoginBtn')?.addEventListener('click', () => {
       openAuthModal('login');
@@ -2440,12 +2463,13 @@
       if (state.user) {
         state.user = null;
         pendingAfterAuth = null;
+        pendingOtpContext = null;
         saveState();
         renderAll();
         showToast('Logged out of PLANOVA session');
         return;
       }
-      openAuthModal('register');
+      openAuthModal('gmail-otp');
     });
 
     closeAuth.addEventListener('click', () => {
@@ -2460,54 +2484,23 @@
       }
     });
 
+    tabGmailOtp.addEventListener('click', () => openAuthModal('gmail-otp'));
+    tabPhoneOtp.addEventListener('click', () => openAuthModal('phone-otp'));
     tabLogin.addEventListener('click', () => openAuthModal('login'));
-    tabRegister.addEventListener('click', () => openAuthModal('register'));
 
-    document.getElementById('authForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      authError.style.display = 'none';
-      const email = document.getElementById('authEmail').value.trim().toLowerCase();
-      const nameInput = document.getElementById('authName').value.trim();
-      const password = document.getElementById('authPassword').value;
+    document.getElementById('otpBackBtn').addEventListener('click', () => {
+      otpVerifyForm.style.display = 'none';
+      authForm.style.display = 'grid';
+      otpError.style.display = 'none';
+    });
 
-      if (!email.endsWith('@gmail.com')) {
-        authError.textContent = 'Please use a valid @gmail.com email address.';
-        authError.style.display = 'block';
-        return;
-      }
-      if (currentAuthMode === 'register' && !nameInput) {
-        authError.textContent = 'Please enter your Full Name to create an account.';
-        authError.style.display = 'block';
-        return;
-      }
-      if (password.length < 4) {
-        authError.textContent = 'Password must be at least 4 characters.';
-        authError.style.display = 'block';
-        return;
-      }
+    async function completeVerifiedAuth(userObj) {
+      state.user = { ...userObj, is_verified: true };
+      if (!state.gmailConfig) state.gmailConfig = {};
+      state.gmailConfig.defaultEmail = state.user.email;
 
       if (serverAvailable) {
         try {
-          const endpoint = currentAuthMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-          const payload =
-            currentAuthMode === 'register'
-              ? { name: nameInput, email, password }
-              : { email, password };
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            authError.textContent = data.error || 'Authentication failed.';
-            authError.style.display = 'block';
-            return;
-          }
-          state.user = data.user;
-          if (!state.gmailConfig) state.gmailConfig = {};
-          state.gmailConfig.defaultEmail = data.user.email;
-
           const wsRes = await fetch(`/api/workspace?key=${encodeURIComponent(workspaceKey())}`);
           if (wsRes.ok) {
             const wsData = await wsRes.json();
@@ -2515,45 +2508,212 @@
               state = {
                 ...structuredClone(DEFAULT_STATE),
                 ...wsData.workspace,
-                user: data.user,
+                user: state.user,
                 event: { ...DEFAULT_STATE.event, ...(wsData.workspace.event || {}) },
               };
             }
           }
-          saveState();
-          renderAll();
-          closeModal('authModal');
-          showToast(`Welcome, ${state.user.name} (${state.user.email})!`);
-          if (pendingAfterAuth) {
-            const cb = pendingAfterAuth;
-            pendingAfterAuth = null;
-            cb();
-          }
-          return;
         } catch {
-          // Fallback to local session if fetch fails
+          // Keep local workspace
         }
       }
 
-      const displayName =
-        currentAuthMode === 'register' && nameInput
-          ? nameInput
-          : email.split('@')[0].replace(/[._]/g, ' ');
-      state.user = {
-        name: displayName.charAt(0).toUpperCase() + displayName.slice(1),
-        email,
-      };
-      if (!state.gmailConfig) state.gmailConfig = {};
-      state.gmailConfig.defaultEmail = email;
       saveState();
       renderAll();
       closeModal('authModal');
-      showToast(`Signed in as ${state.user.name} (${state.user.email})`);
+      showToast(`Verified ✓ Welcome, ${state.user.name} (${state.user.email})`);
       if (pendingAfterAuth) {
         const cb = pendingAfterAuth;
         pendingAfterAuth = null;
         cb();
       }
+    }
+
+    authForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      authError.style.display = 'none';
+      const email = document.getElementById('authEmail').value.trim().toLowerCase();
+      const nameInput = document.getElementById('authName').value.trim();
+      const phoneInput = document.getElementById('authPhone').value.trim();
+      const password = document.getElementById('authPassword').value;
+
+      if (!email.endsWith('@gmail.com')) {
+        authError.textContent = 'Please enter a valid @gmail.com address.';
+        authError.style.display = 'block';
+        return;
+      }
+
+      // Password Sign In mode
+      if (currentAuthMode === 'login') {
+        if (password.length < 4) {
+          authError.textContent = 'Password must be at least 4 characters.';
+          authError.style.display = 'block';
+          return;
+        }
+        if (serverAvailable) {
+          try {
+            const res = await fetch('/api/auth/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email, password }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              authError.textContent = data.error || 'Invalid credentials.';
+              authError.style.display = 'block';
+              return;
+            }
+            await completeVerifiedAuth(data.user);
+            return;
+          } catch {
+            // Fall through to local fallback
+          }
+        }
+        const displayName = email.split('@')[0].replace(/[._]/g, ' ');
+        await completeVerifiedAuth({
+          name: displayName.charAt(0).toUpperCase() + displayName.slice(1),
+          email,
+          phone: '',
+        });
+        return;
+      }
+
+      // Upfront Gmail OTP or Phone OTP mode
+      if (!nameInput) {
+        authError.textContent = 'Please enter your Full Name.';
+        authError.style.display = 'block';
+        return;
+      }
+      const channel = currentAuthMode === 'phone-otp' ? 'phone' : 'gmail';
+      if (channel === 'phone') {
+        const digits = phoneInput.replace(/\D/g, '');
+        if (digits.length < 10) {
+          authError.textContent = 'Please enter a valid 10-digit mobile number.';
+          authError.style.display = 'block';
+          return;
+        }
+      }
+
+      const contactTarget = channel === 'phone' ? phoneInput : email;
+      let devOtpCode = null;
+      let smtpSent = false;
+
+      if (serverAvailable) {
+        try {
+          const res = await fetch('/api/auth/send-otp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              channel,
+              name: nameInput,
+              email,
+              phone: phoneInput,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            authError.textContent = data.error || 'Could not send OTP.';
+            authError.style.display = 'block';
+            return;
+          }
+          devOtpCode = data.dev_otp;
+          smtpSent = Boolean(data.smtp_sent);
+        } catch {
+          devOtpCode = String(Math.floor(100000 + Math.random() * 899999));
+        }
+      } else {
+        // Static GitHub Pages fallback: generate 6-digit OTP with 5-minute expiry
+        devOtpCode = String(Math.floor(100000 + Math.random() * 899999));
+        if (channel === 'gmail') {
+          dispatchAutomaticGmail({
+            recipientEmail: email,
+            subject: `PLANOVA Verification OTP: ${devOtpCode}`,
+            body: `Namaste ${nameInput},\n\nYour 6-digit PLANOVA verification code is ${devOtpCode} (valid for 5 minutes).`,
+            vendorName: 'PLANOVA Verification',
+            eventName: state.event.name,
+            amountPaid: 'OTP Verification',
+            paymentId: 'OTP',
+          });
+        }
+      }
+
+      pendingOtpContext = {
+        channel,
+        contact: contactTarget,
+        name: nameInput,
+        email,
+        phone: phoneInput,
+        code: devOtpCode,
+        expiresAt: Date.now() + 300000,
+      };
+
+      authForm.style.display = 'none';
+      otpVerifyForm.style.display = 'grid';
+      otpError.style.display = 'none';
+      document.getElementById('otpCodeInput').value = '';
+      document.getElementById('otpSentHint').innerHTML = smtpSent
+        ? `Sent 6-digit OTP to <strong>${email}</strong> via Gmail SMTP. Valid for 5 minutes.`
+        : `6-digit OTP generated for <strong>${contactTarget}</strong> (${channel === 'phone' ? 'Phone OTP' : 'Gmail OTP'}) &middot; Expires in 5 minutes.`;
+
+      const devBanner = document.getElementById('devOtpBanner');
+      if (devOtpCode) {
+        devBanner.style.display = 'block';
+        devBanner.textContent = `Dev / Demo OTP Code: ${devOtpCode}`;
+      } else {
+        devBanner.style.display = 'none';
+      }
+      showToast(`6-digit OTP sent via ${channel === 'phone' ? 'Phone' : 'Gmail'}`);
+    });
+
+    otpVerifyForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      otpError.style.display = 'none';
+      const codeInput = document.getElementById('otpCodeInput').value.trim();
+      if (!pendingOtpContext) return;
+
+      if (serverAvailable) {
+        try {
+          const res = await fetch('/api/auth/verify-otp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contact: pendingOtpContext.contact,
+              email: pendingOtpContext.email,
+              otp: codeInput,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            otpError.textContent = data.error || 'Invalid OTP.';
+            otpError.style.display = 'block';
+            return;
+          }
+          pendingOtpContext = null;
+          await completeVerifiedAuth(data.user);
+          return;
+        } catch {
+          // Fall through to local OTP check
+        }
+      }
+
+      if (Date.now() > pendingOtpContext.expiresAt) {
+        otpError.textContent = 'OTP expired (5-minute limit). Please request a new code.';
+        otpError.style.display = 'block';
+        return;
+      }
+      if (codeInput !== pendingOtpContext.code) {
+        otpError.textContent = 'Incorrect 6-digit OTP. Please try again.';
+        otpError.style.display = 'block';
+        return;
+      }
+
+      const verifiedUser = {
+        name: pendingOtpContext.name,
+        email: pendingOtpContext.email,
+        phone: pendingOtpContext.phone,
+      };
+      pendingOtpContext = null;
+      await completeVerifiedAuth(verifiedUser);
     });
 
     // Multi-Event Switcher bar
@@ -2880,7 +3040,7 @@
   bindEvents();
   renderAll();
   initServerSync();
-  if (!state.user) {
-    openAuthModal('register');
+  if (!state.user || state.user.is_verified === false) {
+    openAuthModal('gmail-otp');
   }
 })();

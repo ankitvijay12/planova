@@ -593,19 +593,19 @@
       <div class="container">
         <!-- Mandatory Auth Gate Overlay when logged out -->
         <div class="auth-gate-card" id="dashboardAuthGate" style="display: none">
-          <p class="eyebrow eyebrow--dark">Verified Account Required</p>
+          <p class="eyebrow eyebrow--dark">One-Time Upfront Verification</p>
           <h3 class="display-title" style="font-size: 2.1rem; color: var(--emerald-950); margin-top: 0.3rem">
-            Sign Up or Log In to Access Bookings &amp; Dashboard
+            Verify via Gmail OTP or Phone OTP to Unlock PLANOVA
           </h3>
-          <p style="font-size: 0.92rem; color: var(--ink-muted); max-width: 520px; margin: 0.65rem auto 1.4rem">
-            Create your free PLANOVA organiser account with a valid <strong>@gmail.com</strong> address to configure events, confirm vendor bookings, pay initial booking fees, and receive automated Gmail confirmations.
+          <p style="font-size: 0.92rem; color: var(--ink-muted); max-width: 540px; margin: 0.65rem auto 1.4rem">
+            Complete a quick one-time 6-digit OTP verification using your <strong>@gmail.com</strong> address or mobile number. Once verified, you won&rsquo;t be asked again&mdash;and every booking automatically sends a confirmation email to your verified Gmail.
           </p>
           <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: center">
             <button type="button" class="btn btn-emerald" id="gateCreateAccountBtn">
-              Create Free Account &rarr;
+              Verify with Gmail / Phone OTP &rarr;
             </button>
             <button type="button" class="btn btn-outline-dark" id="gateLoginBtn">
-              Sign In with Gmail
+              Password Sign In
             </button>
           </div>
         </div>
@@ -879,17 +879,18 @@
         <button type="button" class="modal-close" id="closeAuthModal" aria-label="Close">
           &times;
         </button>
-        <p class="eyebrow eyebrow--dark">Mandatory Account Access</p>
-        <h3 class="display-title" style="font-size: 2rem; color: var(--emerald-950)">
-          Sign Up or Log In
+        <p class="eyebrow eyebrow--dark">One-Time Verification Gate</p>
+        <h3 class="display-title" style="font-size: 1.95rem; color: var(--emerald-950)">
+          Verify to Unlock PLANOVA
         </h3>
         <p style="font-size: 0.8rem; color: var(--ink-muted); margin-top: 0.25rem">
-          A verified <strong>@gmail.com</strong> account is required to unlock bookings and receive email confirmations.
+          Verify once via <strong>Gmail OTP</strong> or <strong>Phone OTP</strong>. Subsequent bookings proceed directly with automatic Gmail confirmations.
         </p>
 
-        <div class="auth-tabs">
+        <div class="auth-tabs" style="grid-template-columns: repeat(3, 1fr)">
+          <button type="button" class="filter-tab active" id="tabGmailOtp">Gmail OTP</button>
+          <button type="button" class="filter-tab" id="tabPhoneOtp">Phone OTP</button>
           <button type="button" class="filter-tab" id="tabLogin">Sign In</button>
-          <button type="button" class="filter-tab active" id="tabRegister">Create Account</button>
         </div>
 
         <form id="authForm" class="form-grid" style="grid-template-columns: 1fr">
@@ -915,19 +916,52 @@
               required
             />
           </div>
-          <div class="form-field">
+          <div class="form-field" id="authPhoneField" style="display: none">
+            <label for="authPhone">Mobile Number (for Phone OTP)</label>
+            <input
+              id="authPhone"
+              class="form-control"
+              type="tel"
+              placeholder="+91 98765 43210"
+            />
+          </div>
+          <div class="form-field" id="authPasswordField" style="display: none">
             <label for="authPassword">Password</label>
             <input
               id="authPassword"
               class="form-control"
               type="password"
               placeholder="••••••••"
-              required
             />
           </div>
           <p id="authError" style="color: var(--danger); font-size: 0.8rem; display: none"></p>
-          <button type="submit" class="btn btn-emerald" style="width: 100%; margin-top: 0.4rem">
-            Continue to Workspace &rarr;
+          <button type="submit" class="btn btn-emerald" id="authStep1Btn" style="width: 100%; margin-top: 0.4rem">
+            Send 6-Digit OTP &rarr;
+          </button>
+        </form>
+
+        <!-- Step 2: 6-Digit OTP Verification -->
+        <form id="otpVerifyForm" class="form-grid" style="grid-template-columns: 1fr; display: none">
+          <div class="gmail-status-card" id="otpSentHint" style="margin-top: 0"></div>
+          <div class="demo-checkout-banner" id="devOtpBanner" style="display: none; text-align: center"></div>
+          <div class="form-field">
+            <label for="otpCodeInput">Enter 6-Digit Verification Code</label>
+            <input
+              id="otpCodeInput"
+              class="form-control otp-input"
+              type="text"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="••••••"
+              required
+            />
+          </div>
+          <p id="otpError" style="color: var(--danger); font-size: 0.8rem; display: none"></p>
+          <button type="submit" class="btn btn-emerald" style="width: 100%">
+            Verify &amp; Unlock PLANOVA &rarr;
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-dark" id="otpBackBtn" style="width: 100%">
+            &larr; Change Contact / Resend OTP
           </button>
         </form>
       </div>

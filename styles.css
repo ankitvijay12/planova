@@ -2147,6 +2147,15 @@ input[type='range'] {
   cursor: not-allowed;
 }
 
+.otp-input {
+  text-align: center;
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: 0.45em;
+  padding: 0.8rem 1rem;
+  color: var(--emerald-950);
+}
+
 .print-proposal-header {
   display: none;
 }
