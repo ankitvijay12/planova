@@ -1164,30 +1164,45 @@
         <h3 class="display-title" style="font-size: 1.8rem; color: var(--emerald-950); margin-top: 0.2rem">
           Gmail Notification Setup
         </h3>
-        <p style="font-size: 0.83rem; color: var(--ink-muted); margin: 0.5rem 0 1rem">
-          On <strong>GitHub Pages</strong>, connect free <strong>EmailJS</strong> keys below for automatic silent Gmail delivery—or use the 1-click <em>Open in Gmail</em> button after payment. When running <code>server.py</code> locally, set <code>PLANOVA_GMAIL_USER</code> &amp; <code>PLANOVA_GMAIL_APP_PASSWORD</code>.
-        </p>
+        <div class="gmail-status-card" style="margin-bottom: 1rem">
+          <strong>Zero-Config Auto-Gmail Active ✓</strong><br />
+          Booking confirmations automatically dispatch via FormSubmit AJAX to your Gmail—no API keys needed. (The very first email to a new Gmail address includes a 1-click FormSubmit activation link.)
+        </div>
 
         <form id="gmailSettingsForm" class="form-grid" style="grid-template-columns: 1fr; gap: 0.85rem">
           <div class="form-field">
             <label for="defaultGmailInput">Default Organiser Gmail</label>
-            <input id="defaultGmailInput" class="form-control" type="email" placeholder="ankitvijay978@gmail.com" />
+            <input id="defaultGmailInput" class="form-control" type="email" value="ankitvijay978@gmail.com" required />
           </div>
-          <div class="form-field">
-            <label for="ejsServiceId">EmailJS Service ID (Optional)</label>
-            <input id="ejsServiceId" class="form-control" type="text" placeholder="service_xxxxxxx" />
+
+          <details style="font-size: 0.8rem; color: var(--ink-muted); border: 1px solid var(--border-light); padding: 0.65rem 0.85rem; border-radius: 3px">
+            <summary style="cursor: pointer; font-weight: 600; color: var(--emerald-900)">
+              Advanced: Custom EmailJS Override (Optional)
+            </summary>
+            <div class="form-grid" style="grid-template-columns: 1fr; gap: 0.65rem; margin-top: 0.75rem">
+              <div class="form-field">
+                <label for="ejsServiceId">EmailJS Service ID</label>
+                <input id="ejsServiceId" class="form-control" type="text" placeholder="service_xxxxxxx" />
+              </div>
+              <div class="form-field">
+                <label for="ejsTemplateId">EmailJS Template ID</label>
+                <input id="ejsTemplateId" class="form-control" type="text" placeholder="template_xxxxxxx" />
+              </div>
+              <div class="form-field">
+                <label for="ejsPublicKey">EmailJS Public Key</label>
+                <input id="ejsPublicKey" class="form-control" type="text" placeholder="public_key_xxxxxxx" />
+              </div>
+            </div>
+          </details>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.3rem">
+            <button type="submit" class="btn btn-emerald" style="flex: 1">
+              Save Gmail Settings
+            </button>
+            <button type="button" class="btn btn-gold btn-sm" id="sendTestGmailBtn">
+              Send Test Notification
+            </button>
           </div>
-          <div class="form-field">
-            <label for="ejsTemplateId">EmailJS Template ID (Optional)</label>
-            <input id="ejsTemplateId" class="form-control" type="text" placeholder="template_xxxxxxx" />
-          </div>
-          <div class="form-field">
-            <label for="ejsPublicKey">EmailJS Public Key (Optional)</label>
-            <input id="ejsPublicKey" class="form-control" type="text" placeholder="public_key_xxxxxxx" />
-          </div>
-          <button type="submit" class="btn btn-emerald" style="width: 100%; margin-top: 0.3rem">
-            Save Gmail Settings
-          </button>
         </form>
       </div>
     </div>

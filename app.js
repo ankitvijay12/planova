@@ -821,7 +821,7 @@
       },
     },
     gmailConfig: {
-      defaultEmail: '',
+      defaultEmail: 'ankitvijay978@gmail.com',
       serviceId: '',
       templateId: '',
       publicKey: '',
@@ -1778,6 +1778,104 @@
     return { subject, body, gmailUrl };
   }
 
+  async function dispatchAutomaticGmail({
+    recipientEmail,
+    subject,
+    body,
+    vendorName,
+    eventName,
+    amountPaid,
+    paymentId,
+  }) {
+    if (!recipientEmail) {
+      return {
+        ok: false,
+        text: 'No Gmail address entered — click "Open Confirmation in Gmail" below.',
+      };
+    }
+
+    // 1. Custom EmailJS override if user configured keys
+    if (
+      state.gmailConfig?.serviceId &&
+      state.gmailConfig?.templateId &&
+      state.gmailConfig?.publicKey
+    ) {
+      try {
+        const ejsRes = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            service_id: state.gmailConfig.serviceId,
+            template_id: state.gmailConfig.templateId,
+            user_id: state.gmailConfig.publicKey,
+            template_params: {
+              to_email: recipientEmail,
+              subject,
+              message: body,
+              vendor_name: vendorName,
+              event_name: eventName,
+              amount_paid: amountPaid,
+              payment_id: paymentId,
+            },
+          }),
+        });
+        if (ejsRes.ok) {
+          return {
+            ok: true,
+            text: `Sent automatically to ${recipientEmail} via EmailJS ✓`,
+          };
+        }
+      } catch {
+        // Fall through to zero-config FormSubmit relay
+      }
+    }
+
+    // 2. Zero-config automatic FormSubmit AJAX relay (works directly on GitHub Pages)
+    try {
+      const fsRes = await fetch(
+        `https://formsubmit.co/ajax/${encodeURIComponent(recipientEmail)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            _subject: subject,
+            _template: 'table',
+            Platform: 'PLANOVA — Intelligent Event Planning',
+            Event: eventName,
+            Vendor: vendorName,
+            Payment_Reference: paymentId,
+            Initial_Fee_Paid: amountPaid,
+            Organiser_Gmail: recipientEmail,
+            Booking_Confirmation: body,
+          }),
+        }
+      );
+      const fsData = await fsRes.json().catch(() => ({}));
+      if (fsRes.ok && (fsData.success === 'true' || fsData.success === true)) {
+        return {
+          ok: true,
+          text: `Dispatched automatically to ${recipientEmail} ✓ (Check inbox — click Activate once if first email).`,
+        };
+      }
+      if (fsData.message) {
+        return {
+          ok: false,
+          text: `${fsData.message} — you can also click "Open Confirmation in Gmail" below.`,
+        };
+      }
+    } catch {
+      // Offline / blocked fallback
+    }
+
+    return {
+      ok: false,
+      text: 'Receipt prepared — click "Open Confirmation in Gmail" below to send immediately.',
+    };
+  }
+
   function updateGatewayFeePreview() {
     if (!pendingUpiVendorId) return;
     const v = findVendor(pendingUpiVendorId);
@@ -1842,7 +1940,7 @@
     const savedGmail =
       (state.gmailConfig && state.gmailConfig.defaultEmail) ||
       (state.user && state.user.email) ||
-      '';
+      'ankitvijay978@gmail.com';
     document.getElementById('payGmailInput').value = savedGmail;
 
     updateGatewayFeePreview();
@@ -2581,6 +2679,7 @@
       const emailPayload = buildBookingConfirmationEmail(vendor, pInfo);
       let deliveryText =
         'Booking receipt prepared — click "Open Confirmation in Gmail" below to send immediately.';
+      let sentViaSmtp = false;
 
       // 1. Try local Python SQLite + Gmail SMTP backend when running server.py
       if (serverAvailable) {
@@ -2604,46 +2703,27 @@
           if (res.ok) {
             const data = await res.json();
             if (data.email?.sent) {
+              sentViaSmtp = true;
               deliveryText = `Sent automatically to ${payerEmail} via Gmail SMTP ✓`;
-            } else {
-              deliveryText = `Saved in SQLite ✓ — click "Open Confirmation in Gmail" below to send (or set PLANOVA_GMAIL_USER for auto-SMTP).`;
             }
           }
         } catch {
-          // Ignore network fallback
+          // Fall through to browser auto-relay
         }
-      } else if (
-        state.gmailConfig?.serviceId &&
-        state.gmailConfig?.templateId &&
-        state.gmailConfig?.publicKey &&
-        payerEmail
-      ) {
-        // 2. Try EmailJS silent delivery on static GitHub Pages when configured
-        try {
-          const ejsRes = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              service_id: state.gmailConfig.serviceId,
-              template_id: state.gmailConfig.templateId,
-              user_id: state.gmailConfig.publicKey,
-              template_params: {
-                to_email: payerEmail,
-                subject: emailPayload.subject,
-                message: emailPayload.body,
-                vendor_name: vendor.name,
-                event_name: state.event.name,
-                amount_paid: formatMoney(fee.amount),
-                payment_id: ref,
-              },
-            }),
-          });
-          if (ejsRes.ok) {
-            deliveryText = `Sent automatically to ${payerEmail} via EmailJS ✓`;
-          }
-        } catch {
-          // Fallback to Gmail compose button
-        }
+      }
+
+      // 2. Automatic zero-config FormSubmit AJAX / EmailJS delivery
+      if (!sentViaSmtp) {
+        const autoRes = await dispatchAutomaticGmail({
+          recipientEmail: payerEmail,
+          subject: emailPayload.subject,
+          body: emailPayload.body,
+          vendorName: vendor.name,
+          eventName: state.event.name,
+          amountPaid: formatMoney(fee.amount),
+          paymentId: ref,
+        });
+        deliveryText = autoRes.text;
       }
 
       pInfo.emailStatus = deliveryText;
@@ -2658,7 +2738,8 @@
     const gmailModal = document.getElementById('gmailSettingsModal');
     document.getElementById('openGmailSettingsBtn').addEventListener('click', () => {
       const cfg = state.gmailConfig || {};
-      document.getElementById('defaultGmailInput').value = cfg.defaultEmail || state.user?.email || '';
+      document.getElementById('defaultGmailInput').value =
+        cfg.defaultEmail || state.user?.email || 'ankitvijay978@gmail.com';
       document.getElementById('ejsServiceId').value = cfg.serviceId || '';
       document.getElementById('ejsTemplateId').value = cfg.templateId || '';
       document.getElementById('ejsPublicKey').value = cfg.publicKey || '';
@@ -2680,6 +2761,33 @@
       saveState();
       closeModal('gmailSettingsModal');
       showToast('Saved Gmail notification settings');
+    });
+
+    document.getElementById('sendTestGmailBtn').addEventListener('click', async () => {
+      const targetEmail = document.getElementById('defaultGmailInput').value.trim();
+      if (!targetEmail) {
+        showToast('Enter a Gmail address first');
+        return;
+      }
+      state.gmailConfig = {
+        ...state.gmailConfig,
+        defaultEmail: targetEmail,
+        serviceId: document.getElementById('ejsServiceId').value.trim(),
+        templateId: document.getElementById('ejsTemplateId').value.trim(),
+        publicKey: document.getElementById('ejsPublicKey').value.trim(),
+      };
+      saveState();
+      showToast(`Sending test notification to ${targetEmail}...`);
+      const res = await dispatchAutomaticGmail({
+        recipientEmail: targetEmail,
+        subject: `PLANOVA Test Notification — ${state.event.name}`,
+        body: `Your PLANOVA Gmail booking notification pipeline is connected for ${state.event.name} (${state.event.location}).`,
+        vendorName: 'PLANOVA Notification Test',
+        eventName: state.event.name,
+        amountPaid: formatMoney(5000),
+        paymentId: 'pay_PLNV_TEST',
+      });
+      showToast(res.text);
     });
   }
 
