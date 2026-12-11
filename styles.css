@@ -339,6 +339,14 @@ a {
   padding: 0.5rem 0.7rem;
   border-radius: 2px;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.header-user-info {
+  font-size: 0.72rem;
+  color: var(--gold-300);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .user-pill {
@@ -355,6 +363,7 @@ a {
   background: rgba(13, 43, 38, 0.45);
   cursor: pointer;
   border-radius: 2px;
+  white-space: nowrap;
   transition: border-color var(--transition), background-color var(--transition);
 }
 
@@ -2119,6 +2128,23 @@ input[type='range'] {
   font-size: 0.8rem;
   color: var(--ink-dark);
   text-align: left;
+}
+
+.auth-gate-card {
+  background: var(--ivory-100);
+  border: 1px solid var(--gold-400);
+  border-radius: var(--radius-sm);
+  padding: 3.2rem 2rem;
+  text-align: center;
+  box-shadow: var(--shadow-soft);
+}
+
+.form-control--locked {
+  background: rgba(13, 43, 38, 0.06);
+  color: var(--emerald-900);
+  font-weight: 600;
+  border-style: dashed;
+  cursor: not-allowed;
 }
 
 .print-proposal-header {

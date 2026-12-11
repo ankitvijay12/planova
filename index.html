@@ -44,6 +44,7 @@
           >
             ₹ INR
           </button>
+          <span class="header-user-info" id="headerUserInfo" style="display: none"></span>
           <button type="button" class="user-pill" id="authBtn">
             <span id="authBtnLabel">Sign In</span>
           </button>
@@ -590,6 +591,26 @@
     <!-- ==================== Step 4: Unified Organizer Dashboard ==================== -->
     <section class="dashboard-section" id="dashboard">
       <div class="container">
+        <!-- Mandatory Auth Gate Overlay when logged out -->
+        <div class="auth-gate-card" id="dashboardAuthGate" style="display: none">
+          <p class="eyebrow eyebrow--dark">Verified Account Required</p>
+          <h3 class="display-title" style="font-size: 2.1rem; color: var(--emerald-950); margin-top: 0.3rem">
+            Sign Up or Log In to Access Bookings &amp; Dashboard
+          </h3>
+          <p style="font-size: 0.92rem; color: var(--ink-muted); max-width: 520px; margin: 0.65rem auto 1.4rem">
+            Create your free PLANOVA organiser account with a valid <strong>@gmail.com</strong> address to configure events, confirm vendor bookings, pay initial booking fees, and receive automated Gmail confirmations.
+          </p>
+          <div style="display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: center">
+            <button type="button" class="btn btn-emerald" id="gateCreateAccountBtn">
+              Create Free Account &rarr;
+            </button>
+            <button type="button" class="btn btn-outline-dark" id="gateLoginBtn">
+              Sign In with Gmail
+            </button>
+          </div>
+        </div>
+
+        <div id="dashboardContent">
         <!-- Branded Print-Only Proposal Header -->
         <div class="print-proposal-header" id="printProposalHeader">
           <div>
@@ -734,6 +755,7 @@
             </div>
           </div>
         </div>
+        </div><!-- /#dashboardContent -->
       </div>
     </section>
 
@@ -857,33 +879,39 @@
         <button type="button" class="modal-close" id="closeAuthModal" aria-label="Close">
           &times;
         </button>
-        <p class="eyebrow eyebrow--dark">Organizer Access</p>
+        <p class="eyebrow eyebrow--dark">Mandatory Account Access</p>
         <h3 class="display-title" style="font-size: 2rem; color: var(--emerald-950)">
-          Welcome to PLANOVA
+          Sign Up or Log In
         </h3>
+        <p style="font-size: 0.8rem; color: var(--ink-muted); margin-top: 0.25rem">
+          A verified <strong>@gmail.com</strong> account is required to unlock bookings and receive email confirmations.
+        </p>
 
         <div class="auth-tabs">
-          <button type="button" class="filter-tab active" id="tabLogin">Sign In</button>
-          <button type="button" class="filter-tab" id="tabRegister">Create Account</button>
+          <button type="button" class="filter-tab" id="tabLogin">Sign In</button>
+          <button type="button" class="filter-tab active" id="tabRegister">Create Account</button>
         </div>
 
         <form id="authForm" class="form-grid" style="grid-template-columns: 1fr">
-          <div class="form-field" id="authNameField" style="display: none">
+          <div class="form-field" id="authNameField">
             <label for="authName">Full Name</label>
             <input
               id="authName"
               class="form-control"
               type="text"
-              placeholder="e.g., Daksh Shinde"
+              placeholder="e.g., Ankit Vijay"
+              required
             />
           </div>
           <div class="form-field">
-            <label for="authEmail">Email Address</label>
+            <label for="authEmail">Gmail Address (@gmail.com)</label>
             <input
               id="authEmail"
               class="form-control"
               type="email"
-              placeholder="organiser@planova.in"
+              placeholder="yourname@gmail.com"
+              pattern=".+@gmail\.com$"
+              title="Please enter a valid @gmail.com address"
               required
             />
           </div>
@@ -1056,12 +1084,13 @@
             </div>
 
             <div class="form-field" style="margin-top: 0.95rem">
-              <label for="payGmailInput">Send Booking Confirmation to Gmail</label>
+              <label for="payGmailInput">Verified Account Gmail (Locked)</label>
               <input
                 id="payGmailInput"
-                class="form-control"
+                class="form-control form-control--locked"
                 type="email"
                 placeholder="yourname@gmail.com"
+                readonly
                 required
               />
             </div>

@@ -923,8 +923,43 @@
   let syncTimer = null;
   let pendingConflict = null;
   let pendingUpiVendorId = null;
+  let pendingAfterAuth = null;
   let selectedFeeTier = '25pct';
   let selectedPayMethod = 'UPI';
+  let currentAuthMode = 'register';
+
+  function openAuthModal(mode = 'register', afterAuth = null) {
+    if (afterAuth) pendingAfterAuth = afterAuth;
+    currentAuthMode = mode;
+    const authModal = document.getElementById('authModal');
+    const tabLogin = document.getElementById('tabLogin');
+    const tabRegister = document.getElementById('tabRegister');
+    const authNameField = document.getElementById('authNameField');
+    const authNameInput = document.getElementById('authName');
+    const authError = document.getElementById('authError');
+
+    if (tabLogin && tabRegister && authNameField) {
+      const isReg = mode === 'register';
+      tabRegister.classList.toggle('active', isReg);
+      tabLogin.classList.toggle('active', !isReg);
+      authNameField.style.display = isReg ? 'flex' : 'none';
+      if (authNameInput) authNameInput.required = isReg;
+    }
+    if (authError) authError.style.display = 'none';
+    if (authModal) {
+      authModal.classList.add('open');
+      authModal.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function requireAuth(deferredAction) {
+    if (state.user && state.user.email) {
+      return true;
+    }
+    showToast('Please sign up or log in with your @gmail.com account first.');
+    openAuthModal('register', deferredAction || null);
+    return false;
+  }
 
   function workspaceKey() {
     return state.user?.email ? state.user.email.toLowerCase() : 'default';
@@ -991,16 +1026,17 @@
         customFromDb = Array.isArray(vendData.vendors) ? vendData.vendors : [];
       }
 
-      if (wsRes.ok) {
+      if (wsRes.ok && state.user) {
         const data = await wsRes.json();
         if (data.workspace) {
           state = {
             ...structuredClone(DEFAULT_STATE),
             ...data.workspace,
+            user: state.user,
             event: { ...DEFAULT_STATE.event, ...(data.workspace.event || {}) },
           };
         }
-      } else {
+      } else if (state.user) {
         saveState();
       }
 
@@ -1218,7 +1254,17 @@
       state.currency === 'INR' ? '₹ INR' : '$ USD';
 
     const authLabel = document.getElementById('authBtnLabel');
-    authLabel.textContent = state.user ? `${state.user.name.split(' ')[0]} · Sign Out` : 'Sign In';
+    const headerUserInfo = document.getElementById('headerUserInfo');
+    if (state.user) {
+      if (headerUserInfo) {
+        headerUserInfo.textContent = `${state.user.name} · ${state.user.email}`;
+        headerUserInfo.style.display = 'inline-block';
+      }
+      authLabel.textContent = 'Logout';
+    } else {
+      if (headerUserInfo) headerUserInfo.style.display = 'none';
+      authLabel.textContent = 'Sign In / Sign Up';
+    }
 
     renderDestinationBrief();
     renderAllocationPreview();
@@ -1470,6 +1516,15 @@
   }
 
   function renderDashboard() {
+    const gateEl = document.getElementById('dashboardAuthGate');
+    const contentEl = document.getElementById('dashboardContent');
+    if (gateEl && contentEl) {
+      const authed = Boolean(state.user && state.user.email);
+      gateEl.style.display = authed ? 'none' : 'block';
+      contentEl.style.display = authed ? 'block' : 'none';
+      if (!authed) return;
+    }
+
     renderEventSwitcher();
     const bookedVendors = state.bookedIds
       .map((id) => findVendor(id))
@@ -1921,6 +1976,7 @@
   }
 
   function openUpiModal(id, showReceiptOnly = false) {
+    if (!requireAuth(() => openUpiModal(id, showReceiptOnly))) return;
     const v = findVendor(id);
     if (!v) return;
     pendingUpiVendorId = id;
@@ -1937,11 +1993,9 @@
     document.getElementById('payCheckoutView').style.display = 'block';
     document.getElementById('paySuccessView').style.display = 'none';
     document.getElementById('upiVendorName').textContent = v.name;
-    const savedGmail =
-      (state.gmailConfig && state.gmailConfig.defaultEmail) ||
-      (state.user && state.user.email) ||
-      'ankitvijay978@gmail.com';
-    document.getElementById('payGmailInput').value = savedGmail;
+    const payGmailInput = document.getElementById('payGmailInput');
+    payGmailInput.value = state.user.email;
+    payGmailInput.readOnly = true;
 
     updateGatewayFeePreview();
     um.classList.add('open');
@@ -1949,6 +2003,7 @@
   }
 
   function handleBookingToggle(id) {
+    if (!requireAuth(() => handleBookingToggle(id))) return;
     const vendor = findVendor(id);
     if (!vendor) return;
 
@@ -2366,50 +2421,47 @@
       renderDashboard();
     });
 
-    // Auth modal (integrated with SQLite /api/auth/* when server is running)
+    // Auth modal & Mandatory Gate (integrated with SQLite /api/auth/* when server is running)
     const authModal = document.getElementById('authModal');
     const authBtn = document.getElementById('authBtn');
     const closeAuth = document.getElementById('closeAuthModal');
     const tabLogin = document.getElementById('tabLogin');
     const tabRegister = document.getElementById('tabRegister');
-    const authNameField = document.getElementById('authNameField');
     const authError = document.getElementById('authError');
-    let authMode = 'login';
+
+    document.getElementById('gateCreateAccountBtn')?.addEventListener('click', () => {
+      openAuthModal('register');
+    });
+    document.getElementById('gateLoginBtn')?.addEventListener('click', () => {
+      openAuthModal('login');
+    });
 
     authBtn.addEventListener('click', () => {
       if (state.user) {
         state.user = null;
+        pendingAfterAuth = null;
         saveState();
-        syncFormInputs();
-        showToast('Signed out of organizer session');
+        renderAll();
+        showToast('Logged out of PLANOVA session');
         return;
       }
-      authError.style.display = 'none';
-      authModal.classList.add('open');
-      authModal.setAttribute('aria-hidden', 'false');
+      openAuthModal('register');
     });
 
-    closeAuth.addEventListener('click', () => closeModal('authModal'));
+    closeAuth.addEventListener('click', () => {
+      pendingAfterAuth = null;
+      closeModal('authModal');
+    });
 
     authModal.addEventListener('click', (e) => {
-      if (e.target === authModal) closeModal('authModal');
+      if (e.target === authModal) {
+        pendingAfterAuth = null;
+        closeModal('authModal');
+      }
     });
 
-    tabLogin.addEventListener('click', () => {
-      authMode = 'login';
-      tabLogin.classList.add('active');
-      tabRegister.classList.remove('active');
-      authNameField.style.display = 'none';
-      authError.style.display = 'none';
-    });
-
-    tabRegister.addEventListener('click', () => {
-      authMode = 'register';
-      tabRegister.classList.add('active');
-      tabLogin.classList.remove('active');
-      authNameField.style.display = 'flex';
-      authError.style.display = 'none';
-    });
+    tabLogin.addEventListener('click', () => openAuthModal('login'));
+    tabRegister.addEventListener('click', () => openAuthModal('register'));
 
     document.getElementById('authForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2418,12 +2470,28 @@
       const nameInput = document.getElementById('authName').value.trim();
       const password = document.getElementById('authPassword').value;
 
+      if (!email.endsWith('@gmail.com')) {
+        authError.textContent = 'Please use a valid @gmail.com email address.';
+        authError.style.display = 'block';
+        return;
+      }
+      if (currentAuthMode === 'register' && !nameInput) {
+        authError.textContent = 'Please enter your Full Name to create an account.';
+        authError.style.display = 'block';
+        return;
+      }
+      if (password.length < 4) {
+        authError.textContent = 'Password must be at least 4 characters.';
+        authError.style.display = 'block';
+        return;
+      }
+
       if (serverAvailable) {
         try {
-          const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+          const endpoint = currentAuthMode === 'register' ? '/api/auth/register' : '/api/auth/login';
           const payload =
-            authMode === 'register'
-              ? { name: nameInput || email.split('@')[0], email, password }
+            currentAuthMode === 'register'
+              ? { name: nameInput, email, password }
               : { email, password };
           const res = await fetch(endpoint, {
             method: 'POST',
@@ -2437,7 +2505,9 @@
             return;
           }
           state.user = data.user;
-          // Load existing SQLite workspace for this user if present
+          if (!state.gmailConfig) state.gmailConfig = {};
+          state.gmailConfig.defaultEmail = data.user.email;
+
           const wsRes = await fetch(`/api/workspace?key=${encodeURIComponent(workspaceKey())}`);
           if (wsRes.ok) {
             const wsData = await wsRes.json();
@@ -2453,7 +2523,12 @@
           saveState();
           renderAll();
           closeModal('authModal');
-          showToast(`Signed in as ${state.user.name} (SQLite session)`);
+          showToast(`Welcome, ${state.user.name} (${state.user.email})!`);
+          if (pendingAfterAuth) {
+            const cb = pendingAfterAuth;
+            pendingAfterAuth = null;
+            cb();
+          }
           return;
         } catch {
           // Fallback to local session if fetch fails
@@ -2461,17 +2536,24 @@
       }
 
       const displayName =
-        authMode === 'register' && nameInput
+        currentAuthMode === 'register' && nameInput
           ? nameInput
           : email.split('@')[0].replace(/[._]/g, ' ');
       state.user = {
         name: displayName.charAt(0).toUpperCase() + displayName.slice(1),
         email,
       };
+      if (!state.gmailConfig) state.gmailConfig = {};
+      state.gmailConfig.defaultEmail = email;
       saveState();
-      syncFormInputs();
+      renderAll();
       closeModal('authModal');
-      showToast(`Signed in as ${state.user.name}`);
+      showToast(`Signed in as ${state.user.name} (${state.user.email})`);
+      if (pendingAfterAuth) {
+        const cb = pendingAfterAuth;
+        pendingAfterAuth = null;
+        cb();
+      }
     });
 
     // Multi-Event Switcher bar
@@ -2692,10 +2774,13 @@
               vendor_id: vendor.id,
               vendor_name: vendor.name,
               event_name: state.event.name,
+              event_date: state.event.date,
+              time_slot: state.schedule[0]?.time || 'Full-Day Slot',
               fee_tier: fee.label,
               amount_inr: fee.amount,
               method: selectedPayMethod,
               payer_email: payerEmail,
+              payer_name: state.user?.name || 'Organiser',
               email_subject: emailPayload.subject,
               email_body: emailPayload.body,
             }),
@@ -2795,4 +2880,7 @@
   bindEvents();
   renderAll();
   initServerSync();
+  if (!state.user) {
+    openAuthModal('register');
+  }
 })();

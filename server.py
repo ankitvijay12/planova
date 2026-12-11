@@ -7,6 +7,7 @@ Lightweight HTTP + SQLite3 API & Static Server (Zero external dependencies)
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import mimetypes
 import os
@@ -20,6 +21,22 @@ from urllib.parse import parse_qs, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "planova.db"
+
+
+def load_dotenv() -> None:
+    """Load key=value pairs from .env into os.environ if present."""
+    env_file = BASE_DIR / ".env"
+    if not env_file.exists():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+load_dotenv()
 PORT = int(os.environ.get("PORT", "8765"))
 
 
@@ -87,15 +104,65 @@ def init_db() -> None:
         conn.commit()
 
 
+def build_html_email(
+    recipient_name: str,
+    vendor_name: str,
+    event_name: str,
+    event_date: str,
+    time_slot: str,
+    booking_id: str,
+    amount_inr: int,
+    fee_tier: str,
+) -> str:
+    """Render a styled emerald & champagne gold HTML confirmation email."""
+    safe_name = html.escape(recipient_name or "Organiser")
+    safe_vendor = html.escape(vendor_name)
+    safe_event = html.escape(event_name)
+    safe_date = html.escape(event_date or "TBD")
+    safe_slot = html.escape(time_slot or "Full-Day Slot")
+    safe_id = html.escape(booking_id)
+    safe_tier = html.escape(fee_tier)
+    amount_fmt = f"&#8377;{amount_inr:,}" if amount_inr > 0 else "Confirmed"
+
+    return f"""<!DOCTYPE html>
+<html>
+  <body style="margin:0;padding:24px;background:#f7f3ec;font-family:Arial,sans-serif;color:#172320;">
+    <div style="max-width:560px;margin:0 auto;background:#fdfcf9;border:1px solid #d8b573;">
+      <div style="background:#0d2b26;padding:22px 26px;border-bottom:2px solid #d8b573;">
+        <div style="font-family:Georgia,serif;font-size:24px;letter-spacing:4px;color:#fdfcf9;font-weight:bold;">PLANOVA</div>
+        <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#d8b573;margin-top:4px;">Plan Smarter &middot; Celebrate Better</div>
+      </div>
+      <div style="padding:26px;">
+        <p style="margin:0 0 12px;font-size:15px;">Namaste <strong>{safe_name}</strong>,</p>
+        <p style="margin:0 0 18px;font-size:14px;color:#52615d;line-height:1.5;">
+          Your booking on <strong>PLANOVA</strong> is confirmed. Below are your verified reservation details:
+        </p>
+        <table style="width:100%;border-collapse:collapse;background:#f7f3ec;border:1px solid #ddd2c0;font-size:13px;">
+          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Booking / Payment ID</td><td style="padding:9px 12px;font-weight:bold;border-bottom:1px solid #e5dccd;">{safe_id}</td></tr>
+          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Vendor / Facility</td><td style="padding:9px 12px;font-weight:bold;border-bottom:1px solid #e5dccd;">{safe_vendor}</td></tr>
+          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Event</td><td style="padding:9px 12px;border-bottom:1px solid #e5dccd;">{safe_event}</td></tr>
+          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Date &amp; Slot</td><td style="padding:9px 12px;border-bottom:1px solid #e5dccd;">{safe_date} &middot; {safe_slot}</td></tr>
+          <tr><td style="padding:9px 12px;color:#52615d;">Initial Fee ({safe_tier})</td><td style="padding:9px 12px;font-weight:bold;color:#0d2b26;">{amount_fmt}</td></tr>
+        </table>
+        <p style="margin:20px 0 0;font-size:12px;color:#52615d;">
+          Thank you for planning with PLANOVA. You can view your live schedule, checklist, and GST summary in your dashboard anytime.
+        </p>
+      </div>
+    </div>
+  </body>
+</html>"""
+
+
 def send_booking_email(
     recipient_email: str,
     subject: str,
     body_text: str,
     payment_id: str | None = None,
+    html_body: str | None = None,
 ) -> dict:
-    """Send booking confirmation via Gmail SMTP if configured, else log cleanly in SQLite."""
-    gmail_user = os.environ.get("PLANOVA_GMAIL_USER", "").strip()
-    gmail_pass = os.environ.get("PLANOVA_GMAIL_APP_PASSWORD", "").strip()
+    """Send HTML + text booking confirmation via Gmail SMTP if configured, else log in SQLite."""
+    gmail_user = (os.environ.get("GMAIL_USER") or os.environ.get("PLANOVA_GMAIL_USER") or "").strip()
+    gmail_pass = (os.environ.get("GMAIL_APP_PASSWORD") or os.environ.get("PLANOVA_GMAIL_APP_PASSWORD") or "").strip()
     delivery_mode = "logged"
     error_note = None
 
@@ -106,6 +173,8 @@ def send_booking_email(
             msg["From"] = f"PLANOVA Bookings <{gmail_user}>"
             msg["To"] = recipient_email
             msg.set_content(body_text)
+            if html_body:
+                msg.add_alternative(html_body, subtype="html")
             with smtplib.SMTP("smtp.gmail.com", 587, timeout=12) as server:
                 server.starttls()
                 server.login(gmail_user, gmail_pass)
@@ -233,7 +302,13 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
             email = (body.get("email") or "").strip().lower()
             password = body.get("password") or ""
             if not name or not email or not password:
-                self.send_json(400, {"error": "Name, email, and password are required."})
+                self.send_json(400, {"error": "Full Name, Gmail address, and password are required."})
+                return
+            if not email.endswith("@gmail.com"):
+                self.send_json(400, {"error": "Please register using a valid @gmail.com address."})
+                return
+            if len(password) < 4:
+                self.send_json(400, {"error": "Password must be at least 4 characters."})
                 return
             pw_hash = hash_password(password)
             try:
@@ -244,7 +319,7 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
                     )
                     conn.commit()
             except sqlite3.IntegrityError:
-                self.send_json(409, {"error": "An account with this email already exists."})
+                self.send_json(409, {"error": "An account with this Gmail already exists."})
                 return
             self.send_json(201, {"user": {"name": name, "email": email}})
             return
@@ -253,7 +328,10 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
             email = (body.get("email") or "").strip().lower()
             password = body.get("password") or ""
             if not email or not password:
-                self.send_json(400, {"error": "Email and password are required."})
+                self.send_json(400, {"error": "Gmail address and password are required."})
+                return
+            if not email.endswith("@gmail.com"):
+                self.send_json(400, {"error": "Please sign in with your @gmail.com address."})
                 return
             with sqlite3.connect(DB_PATH) as conn:
                 row = conn.execute(
@@ -290,6 +368,9 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
             amount_inr = int(body.get("amount_inr") or 0)
             method = (body.get("method") or "UPI").strip()
             payer_email = (body.get("payer_email") or "").strip()
+            payer_name = (body.get("payer_name") or "Organiser").strip()
+            event_date = (body.get("event_date") or "").strip()
+            time_slot = (body.get("time_slot") or "Full-Day Slot").strip()
             email_subject = (body.get("email_subject") or f"Booking Confirmed: {vendor_name}").strip()
             email_body = (body.get("email_body") or f"Booking confirmed for {vendor_name} ({payment_id}).").strip()
 
@@ -310,7 +391,12 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
 
             email_result = None
             if payer_email:
-                email_result = send_booking_email(payer_email, email_subject, email_body, payment_id)
+                html_body = build_html_email(
+                    payer_name, vendor_name, event_name, event_date, time_slot, payment_id, amount_inr, fee_tier
+                )
+                email_result = send_booking_email(
+                    payer_email, email_subject, email_body, payment_id, html_body=html_body
+                )
 
             self.send_json(
                 201,
