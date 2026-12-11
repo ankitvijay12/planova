@@ -1818,48 +1818,30 @@
   }
 
   function buildBookingConfirmationEmail(vendor, pInfo) {
-    const estCost = estimateVendorCost(vendor);
-    const totalWithGst = Math.round(estCost * (1 + GST_RATE));
-    const balance = Math.max(0, totalWithGst - pInfo.amountInr);
-    const subject = `PLANOVA Booking Confirmed: ${vendor.name} (${state.event.name})`;
+    const eventDate = state.event.date || 'TBD';
+    const timeSlot = (state.schedule && state.schedule[0]?.time) || 'Full-Day Slot';
+    const subject = 'Booking Confirmation';
     const body = [
-      `Namaste ${state.user ? state.user.name : 'Organiser'},`,
-      ``,
-      `Your booking and initial fee on PLANOVA are confirmed!`,
-      ``,
-      `BOOKING SUMMARY`,
-      `• Vendor: ${vendor.name} (${CATEGORY_LABELS[vendor.category]})`,
-      `• Location: ${vendor.locality}`,
-      `• Event: ${state.event.name} (${state.event.type})`,
-      `• Event City & Date: ${state.event.location}, India · ${state.event.date}`,
-      `• Guest Count: ${state.event.guests}`,
-      ``,
-      `PAYMENT RECEIPT`,
-      `• Payment ID: ${pInfo.ref}`,
-      `• Fee Tier: ${pInfo.tierLabel}`,
-      `• Initial Fee Paid: ${formatMoney(pInfo.amountInr)} via ${pInfo.method}`,
-      `• Total Package (Incl. 18% GST): ${formatMoney(totalWithGst)}`,
-      `• Remaining Balance: ${formatMoney(balance)}`,
-      ``,
-      `Warm regards,`,
-      `PLANOVA — Plan Smarter. Celebrate Better.`,
+      'Booking Confirmation: Your booking is confirmed.',
+      `Date: ${eventDate}`,
+      `Time: ${timeSlot}`,
+      `Amount Paid: ${formatMoney(pInfo.amountInr)}`,
     ].join('\n');
 
     const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
       pInfo.payerEmail || ''
     )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
-    return { subject, body, gmailUrl };
+    return { subject, body, gmailUrl, eventDate, timeSlot };
   }
 
   async function dispatchAutomaticGmail({
     recipientEmail,
     subject,
     body,
-    vendorName,
-    eventName,
+    eventDate,
+    timeSlot,
     amountPaid,
-    paymentId,
   }) {
     if (!recipientEmail) {
       return {
@@ -1886,10 +1868,9 @@
               to_email: recipientEmail,
               subject,
               message: body,
-              vendor_name: vendorName,
-              event_name: eventName,
+              date: eventDate,
+              time: timeSlot,
               amount_paid: amountPaid,
-              payment_id: paymentId,
             },
           }),
         });
@@ -1900,11 +1881,11 @@
           };
         }
       } catch {
-        // Fall through to zero-config FormSubmit relay
+        // Fall through to FormSubmit relay
       }
     }
 
-    // 2. Zero-config automatic FormSubmit AJAX relay (works directly on GitHub Pages)
+    // 2. Automatic FormSubmit AJAX relay with only the 4 confirmation details
     try {
       const fsRes = await fetch(
         `https://formsubmit.co/ajax/${encodeURIComponent(recipientEmail)}`,
@@ -1915,15 +1896,12 @@
             Accept: 'application/json',
           },
           body: JSON.stringify({
-            _subject: subject,
+            _subject: 'Booking Confirmation',
             _template: 'table',
-            Platform: 'PLANOVA — Intelligent Event Planning',
-            Event: eventName,
-            Vendor: vendorName,
-            Payment_Reference: paymentId,
-            Initial_Fee_Paid: amountPaid,
-            Organiser_Gmail: recipientEmail,
-            Booking_Confirmation: body,
+            Booking_Confirmation: 'Your booking is confirmed.',
+            Date: eventDate || 'TBD',
+            Time: timeSlot || 'Full-Day Slot',
+            Amount_Paid: amountPaid,
           }),
         }
       );
@@ -2595,46 +2573,35 @@
       }
 
       const contactTarget = channel === 'phone' ? phoneInput : email;
-      let devOtpCode = null;
-      let smtpSent = false;
 
-      if (serverAvailable) {
-        try {
-          const res = await fetch('/api/auth/send-otp', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              channel,
-              name: nameInput,
-              email,
-              phone: phoneInput,
-            }),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            authError.textContent = data.error || 'Could not send OTP.';
-            authError.style.display = 'block';
-            return;
-          }
-          devOtpCode = data.dev_otp;
-          smtpSent = Boolean(data.smtp_sent);
-        } catch {
-          devOtpCode = String(Math.floor(100000 + Math.random() * 899999));
+      if (!serverAvailable) {
+        authError.textContent =
+          'Backend server (server.py) with Gmail SMTP is required to generate and verify real 6-digit OTPs.';
+        authError.style.display = 'block';
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/auth/send-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            channel,
+            name: nameInput,
+            email,
+            phone: phoneInput,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          authError.textContent = data.error || 'Could not send OTP.';
+          authError.style.display = 'block';
+          return;
         }
-      } else {
-        // Static GitHub Pages fallback: generate 6-digit OTP with 5-minute expiry
-        devOtpCode = String(Math.floor(100000 + Math.random() * 899999));
-        if (channel === 'gmail') {
-          dispatchAutomaticGmail({
-            recipientEmail: email,
-            subject: `PLANOVA Verification OTP: ${devOtpCode}`,
-            body: `Namaste ${nameInput},\n\nYour 6-digit PLANOVA verification code is ${devOtpCode} (valid for 5 minutes).`,
-            vendorName: 'PLANOVA Verification',
-            eventName: state.event.name,
-            amountPaid: 'OTP Verification',
-            paymentId: 'OTP',
-          });
-        }
+      } catch {
+        authError.textContent = 'Unable to reach OTP verification server.';
+        authError.style.display = 'block';
+        return;
       }
 
       pendingOtpContext = {
@@ -2643,25 +2610,16 @@
         name: nameInput,
         email,
         phone: phoneInput,
-        code: devOtpCode,
-        expiresAt: Date.now() + 300000,
       };
 
       authForm.style.display = 'none';
       otpVerifyForm.style.display = 'grid';
       otpError.style.display = 'none';
       document.getElementById('otpCodeInput').value = '';
-      document.getElementById('otpSentHint').innerHTML = smtpSent
-        ? `Sent 6-digit OTP to <strong>${email}</strong> via Gmail SMTP. Valid for 5 minutes.`
-        : `6-digit OTP generated for <strong>${contactTarget}</strong> (${channel === 'phone' ? 'Phone OTP' : 'Gmail OTP'}) &middot; Expires in 5 minutes.`;
-
-      const devBanner = document.getElementById('devOtpBanner');
-      if (devOtpCode) {
-        devBanner.style.display = 'block';
-        devBanner.textContent = `Dev / Demo OTP Code: ${devOtpCode}`;
-      } else {
-        devBanner.style.display = 'none';
-      }
+      document.getElementById('otpSentHint').innerHTML =
+        channel === 'gmail'
+          ? `A 6-digit OTP was sent to <strong>${email}</strong>. Enter the code from your inbox (valid for 5 minutes).`
+          : `A 6-digit OTP was dispatched for <strong>${contactTarget}</strong> (valid for 5 minutes).`;
       showToast(`6-digit OTP sent via ${channel === 'phone' ? 'Phone' : 'Gmail'}`);
     });
 
@@ -2671,49 +2629,34 @@
       const codeInput = document.getElementById('otpCodeInput').value.trim();
       if (!pendingOtpContext) return;
 
-      if (serverAvailable) {
-        try {
-          const res = await fetch('/api/auth/verify-otp', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contact: pendingOtpContext.contact,
-              email: pendingOtpContext.email,
-              otp: codeInput,
-            }),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            otpError.textContent = data.error || 'Invalid OTP.';
-            otpError.style.display = 'block';
-            return;
-          }
-          pendingOtpContext = null;
-          await completeVerifiedAuth(data.user);
+      if (!serverAvailable) {
+        otpError.textContent = 'Backend server is unavailable to verify OTP.';
+        otpError.style.display = 'block';
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/auth/verify-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contact: pendingOtpContext.contact,
+            email: pendingOtpContext.email,
+            otp: codeInput,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          otpError.textContent = data.error || 'Invalid OTP.';
+          otpError.style.display = 'block';
           return;
-        } catch {
-          // Fall through to local OTP check
         }
-      }
-
-      if (Date.now() > pendingOtpContext.expiresAt) {
-        otpError.textContent = 'OTP expired (5-minute limit). Please request a new code.';
+        pendingOtpContext = null;
+        await completeVerifiedAuth(data.user);
+      } catch {
+        otpError.textContent = 'Verification request failed. Please try again.';
         otpError.style.display = 'block';
-        return;
       }
-      if (codeInput !== pendingOtpContext.code) {
-        otpError.textContent = 'Incorrect 6-digit OTP. Please try again.';
-        otpError.style.display = 'block';
-        return;
-      }
-
-      const verifiedUser = {
-        name: pendingOtpContext.name,
-        email: pendingOtpContext.email,
-        phone: pendingOtpContext.phone,
-      };
-      pendingOtpContext = null;
-      await completeVerifiedAuth(verifiedUser);
     });
 
     // Multi-Event Switcher bar
@@ -2963,10 +2906,9 @@
           recipientEmail: payerEmail,
           subject: emailPayload.subject,
           body: emailPayload.body,
-          vendorName: vendor.name,
-          eventName: state.event.name,
+          eventDate: emailPayload.eventDate,
+          timeSlot: emailPayload.timeSlot,
           amountPaid: formatMoney(fee.amount),
-          paymentId: ref,
         });
         deliveryText = autoRes.text;
       }
@@ -3023,16 +2965,29 @@
       };
       saveState();
       showToast(`Sending test notification to ${targetEmail}...`);
-      const res = await dispatchAutomaticGmail({
+      const res = await fetch('/api/notify/booking', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipient_email: targetEmail,
+          subject: 'Booking Confirmation',
+          body: `Booking Confirmation: Your booking is confirmed.\nDate: ${state.event.date}\nTime: ${(state.schedule && state.schedule[0]?.time) || 'Full-Day Slot'}\nAmount Paid: ${formatMoney(5000)}`,
+        }),
+      }).catch(() => null);
+      if (res && res.ok) {
+        const d = await res.json();
+        showToast(d.sent ? `Test email sent to ${targetEmail} via Gmail SMTP ✓` : 'Test logged in SQLite (configure GMAIL_USER & GMAIL_APP_PASSWORD in .env for SMTP).');
+        return;
+      }
+      const auto = await dispatchAutomaticGmail({
         recipientEmail: targetEmail,
-        subject: `PLANOVA Test Notification — ${state.event.name}`,
-        body: `Your PLANOVA Gmail booking notification pipeline is connected for ${state.event.name} (${state.event.location}).`,
-        vendorName: 'PLANOVA Notification Test',
-        eventName: state.event.name,
+        subject: 'Booking Confirmation',
+        body: `Booking Confirmation: Your booking is confirmed.\nDate: ${state.event.date}\nTime: ${(state.schedule && state.schedule[0]?.time) || 'Full-Day Slot'}\nAmount Paid: ${formatMoney(5000)}`,
+        eventDate: state.event.date,
+        timeSlot: (state.schedule && state.schedule[0]?.time) || 'Full-Day Slot',
         amountPaid: formatMoney(5000),
-        paymentId: 'pay_PLNV_TEST',
       });
-      showToast(res.text);
+      showToast(auto.text);
     });
   }
 

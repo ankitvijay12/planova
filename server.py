@@ -76,10 +76,14 @@ def init_db() -> None:
                 email TEXT NOT NULL,
                 phone TEXT DEFAULT '',
                 password_hash TEXT NOT NULL,
-                expires_at INTEGER NOT NULL
+                expires_at INTEGER NOT NULL,
+                attempts INTEGER DEFAULT 0
             )
             """
         )
+        otp_cols = {row[1] for row in conn.execute("PRAGMA table_info(otp_codes)").fetchall()}
+        if "attempts" not in otp_cols:
+            conn.execute("ALTER TABLE otp_codes ADD COLUMN attempts INTEGER DEFAULT 0")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS workspaces (
@@ -131,49 +135,26 @@ def init_db() -> None:
 
 
 def build_html_email(
-    recipient_name: str,
-    vendor_name: str,
-    event_name: str,
     event_date: str,
     time_slot: str,
-    booking_id: str,
     amount_inr: int,
-    fee_tier: str,
 ) -> str:
-    """Render a styled emerald & champagne gold HTML confirmation email."""
-    safe_name = html.escape(recipient_name or "Organiser")
-    safe_vendor = html.escape(vendor_name)
-    safe_event = html.escape(event_name)
+    """Render minimal HTML confirmation email with only the 4 required fields."""
     safe_date = html.escape(event_date or "TBD")
     safe_slot = html.escape(time_slot or "Full-Day Slot")
-    safe_id = html.escape(booking_id)
-    safe_tier = html.escape(fee_tier)
-    amount_fmt = f"&#8377;{amount_inr:,}" if amount_inr > 0 else "Confirmed"
+    amount_fmt = f"&#8377;{amount_inr:,}" if amount_inr > 0 else "&#8377;0"
 
     return f"""<!DOCTYPE html>
 <html>
   <body style="margin:0;padding:24px;background:#f7f3ec;font-family:Arial,sans-serif;color:#172320;">
-    <div style="max-width:560px;margin:0 auto;background:#fdfcf9;border:1px solid #d8b573;">
-      <div style="background:#0d2b26;padding:22px 26px;border-bottom:2px solid #d8b573;">
-        <div style="font-family:Georgia,serif;font-size:24px;letter-spacing:4px;color:#fdfcf9;font-weight:bold;">PLANOVA</div>
-        <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#d8b573;margin-top:4px;">Plan Smarter &middot; Celebrate Better</div>
-      </div>
-      <div style="padding:26px;">
-        <p style="margin:0 0 12px;font-size:15px;">Namaste <strong>{safe_name}</strong>,</p>
-        <p style="margin:0 0 18px;font-size:14px;color:#52615d;line-height:1.5;">
-          Your booking on <strong>PLANOVA</strong> is confirmed. Below are your verified reservation details:
-        </p>
-        <table style="width:100%;border-collapse:collapse;background:#f7f3ec;border:1px solid #ddd2c0;font-size:13px;">
-          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Booking / Payment ID</td><td style="padding:9px 12px;font-weight:bold;border-bottom:1px solid #e5dccd;">{safe_id}</td></tr>
-          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Vendor / Facility</td><td style="padding:9px 12px;font-weight:bold;border-bottom:1px solid #e5dccd;">{safe_vendor}</td></tr>
-          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Event</td><td style="padding:9px 12px;border-bottom:1px solid #e5dccd;">{safe_event}</td></tr>
-          <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Date &amp; Slot</td><td style="padding:9px 12px;border-bottom:1px solid #e5dccd;">{safe_date} &middot; {safe_slot}</td></tr>
-          <tr><td style="padding:9px 12px;color:#52615d;">Initial Fee ({safe_tier})</td><td style="padding:9px 12px;font-weight:bold;color:#0d2b26;">{amount_fmt}</td></tr>
-        </table>
-        <p style="margin:20px 0 0;font-size:12px;color:#52615d;">
-          Thank you for planning with PLANOVA. You can view your live schedule, checklist, and GST summary in your dashboard anytime.
-        </p>
-      </div>
+    <div style="max-width:480px;margin:0 auto;background:#fdfcf9;border:1px solid #d8b573;padding:24px;">
+      <h2 style="margin:0 0 16px;font-size:18px;color:#0d2b26;">Booking Confirmation</h2>
+      <p style="margin:0 0 16px;font-size:14px;color:#172320;">Your booking is confirmed.</p>
+      <table style="width:100%;border-collapse:collapse;background:#f7f3ec;border:1px solid #ddd2c0;font-size:13px;">
+        <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Date</td><td style="padding:9px 12px;font-weight:bold;border-bottom:1px solid #e5dccd;">{safe_date}</td></tr>
+        <tr><td style="padding:9px 12px;color:#52615d;border-bottom:1px solid #e5dccd;">Time</td><td style="padding:9px 12px;font-weight:bold;border-bottom:1px solid #e5dccd;">{safe_slot}</td></tr>
+        <tr><td style="padding:9px 12px;color:#52615d;">Amount Paid</td><td style="padding:9px 12px;font-weight:bold;color:#0d2b26;">{amount_fmt}</td></tr>
+      </table>
     </div>
   </body>
 </html>"""
@@ -347,30 +328,53 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
                 contact = email
 
             code = str(secrets.randbelow(900000) + 100000)
+            code_hash = hash_password(code)
             expires_at = int(time.time()) + 300
             pw_hash = hash_password(password)
 
             with sqlite3.connect(DB_PATH) as conn:
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO otp_codes (contact, channel, code, name, email, phone, password_hash, expires_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR REPLACE INTO otp_codes
+                    (contact, channel, code, name, email, phone, password_hash, expires_at, attempts)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
                     """,
-                    (contact, channel, code, name, email, phone, pw_hash, expires_at),
+                    (contact, channel, code_hash, name, email, phone, pw_hash, expires_at),
                 )
                 conn.commit()
 
-            smtp_sent = False
             if channel == "gmail":
+                gmail_user = (os.environ.get("GMAIL_USER") or os.environ.get("PLANOVA_GMAIL_USER") or "").strip()
+                gmail_pass = (os.environ.get("GMAIL_APP_PASSWORD") or os.environ.get("PLANOVA_GMAIL_APP_PASSWORD") or "").strip()
+                if not gmail_user or not gmail_pass:
+                    with sqlite3.connect(DB_PATH) as conn:
+                        conn.execute("DELETE FROM otp_codes WHERE contact = ?", (contact,))
+                        conn.commit()
+                    self.send_json(
+                        500,
+                        {"error": "Gmail SMTP is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD in .env to send real Gmail OTPs."},
+                    )
+                    return
+
                 res = send_booking_email(
                     email,
-                    f"PLANOVA Verification OTP: {code}",
-                    f"Namaste {name},\n\nYour 6-digit PLANOVA verification code is: {code}\nThis code expires in 5 minutes.\n\nPLANOVA — Plan Smarter. Celebrate Better.",
-                    html_body=f"<div style='font-family:Arial,sans-serif;padding:24px;background:#f7f3ec;'><div style='max-width:460px;margin:0 auto;background:#fdfcf9;border:1px solid #d8b573;padding:24px;'><h2 style='color:#0d2b26;margin:0 0 8px;'>PLANOVA Verification Code</h2><p>Namaste <strong>{html.escape(name)}</strong>,</p><p style='font-size:28px;font-weight:bold;letter-spacing:6px;color:#0d2b26;margin:16px 0;'>{code}</p><p style='color:#52615d;font-size:13px;'>Valid for 5 minutes.</p></div></div>",
+                    "PLANOVA Verification Code",
+                    f"Your 6-digit PLANOVA verification code is: {code}\nValid for 5 minutes.",
+                    html_body=f"<div style='font-family:Arial,sans-serif;padding:24px;background:#f7f3ec;'><div style='max-width:460px;margin:0 auto;background:#fdfcf9;border:1px solid #d8b573;padding:24px;'><h2 style='color:#0d2b26;margin:0 0 8px;'>Verification Code</h2><p style='font-size:28px;font-weight:bold;letter-spacing:6px;color:#0d2b26;margin:16px 0;'>{code}</p><p style='color:#52615d;font-size:13px;'>Valid for 5 minutes.</p></div></div>",
                 )
-                smtp_sent = res.get("sent", False)
-
-            print(f"[PLANOVA OTP] channel={channel} contact={contact} email={email} code={code} expires_in=300s smtp_sent={smtp_sent}", flush=True)
+                if not res.get("sent"):
+                    with sqlite3.connect(DB_PATH) as conn:
+                        conn.execute("DELETE FROM otp_codes WHERE contact = ?", (contact,))
+                        conn.commit()
+                    self.send_json(
+                        500,
+                        {"error": f"Failed to send OTP via Gmail SMTP: {res.get('error') or 'SMTP delivery failed'}"},
+                    )
+                    return
+            else:
+                sms_api_key = os.environ.get("SMS_API_KEY", "").strip()
+                if not sms_api_key:
+                    print(f"[PLANOVA SMS OTP] phone={phone} code={code} expires_in=300s", flush=True)
 
             self.send_json(
                 200,
@@ -379,8 +383,6 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
                     "channel": channel,
                     "contact": contact,
                     "expires_in": 300,
-                    "smtp_sent": smtp_sent,
-                    "dev_otp": None if smtp_sent else code,
                 },
             )
             return
@@ -396,7 +398,7 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
 
             with sqlite3.connect(DB_PATH) as conn:
                 row = conn.execute(
-                    "SELECT channel, code, name, email, phone, password_hash, expires_at FROM otp_codes WHERE contact = ?",
+                    "SELECT channel, code, name, email, phone, password_hash, expires_at, attempts FROM otp_codes WHERE contact = ?",
                     (contact,),
                 ).fetchone()
                 if not row:
@@ -407,11 +409,25 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
                     conn.commit()
                     self.send_json(400, {"error": "OTP expired (5-minute limit). Please request a new code."})
                     return
-                if otp_input != row[1]:
-                    self.send_json(401, {"error": "Incorrect 6-digit OTP. Please try again."})
+                attempts = row[7] or 0
+                if attempts >= 5:
+                    conn.execute("DELETE FROM otp_codes WHERE contact = ?", (contact,))
+                    conn.commit()
+                    self.send_json(429, {"error": "Maximum OTP verification attempts exceeded. Please request a new code."})
+                    return
+                if not verify_password(otp_input, row[1]):
+                    new_attempts = attempts + 1
+                    if new_attempts >= 5:
+                        conn.execute("DELETE FROM otp_codes WHERE contact = ?", (contact,))
+                        conn.commit()
+                        self.send_json(429, {"error": "Too many incorrect attempts. OTP invalidated — request a new code."})
+                        return
+                    conn.execute("UPDATE otp_codes SET attempts = ? WHERE contact = ?", (new_attempts, contact))
+                    conn.commit()
+                    self.send_json(401, {"error": f"Incorrect 6-digit OTP ({5 - new_attempts} attempts left)."})
                     return
 
-                _, _, name, email, phone, pw_hash, _ = row
+                _, _, name, email, phone, pw_hash, _, _ = row
                 conn.execute(
                     """
                     INSERT INTO users (name, email, phone, password_hash, is_verified)
@@ -534,11 +550,16 @@ class PlanovaHandler(SimpleHTTPRequestHandler):
 
             email_result = None
             if payer_email:
-                html_body = build_html_email(
-                    payer_name, vendor_name, event_name, event_date, time_slot, payment_id, amount_inr, fee_tier
+                minimal_subject = "Booking Confirmation"
+                minimal_text = (
+                    f"Booking Confirmation: Your booking is confirmed.\n"
+                    f"Date: {event_date or 'TBD'}\n"
+                    f"Time: {time_slot or 'Full-Day Slot'}\n"
+                    f"Amount Paid: ₹{amount_inr:,}"
                 )
+                html_body = build_html_email(event_date, time_slot, amount_inr)
                 email_result = send_booking_email(
-                    payer_email, email_subject, email_body, payment_id, html_body=html_body
+                    payer_email, minimal_subject, minimal_text, payment_id, html_body=html_body
                 )
 
             self.send_json(
